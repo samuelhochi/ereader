@@ -270,9 +270,9 @@ export function toneMap(img: Gray): Gray {
 /**
  * Findet Abbildungen nur anhand klarer Merkmale: zusammenhängende Flächen oder Striche über
  * mehrere Zeilen, ohne den gleichmässigen Zeilenabstand von Text. Unlesbarer Text ist damit
- * nie eine Abbildung. `tone` stammt aus `toneMap`, `pitch` ist der Zeilenabstand darin.
+ * nie eine Abbildung. Umrahmte Texte werden in `frames` abgelegt. `tone` stammt aus `toneMap`, `pitch` ist der Zeilenabstand darin.
  */
-export function findIllustrations(tone: Gray, pitch: number): Box[] {
+export function findIllustrations(tone: Gray, pitch: number, frames: Box[] = []): Box[] {
   const { width, height } = tone;
   const maskOf = (limit: number) => Uint8Array.from(tone.data, (v) => (v < limit ? 1 : 0));
   const atEdge = (b: Box) => b.x0 <= 2 || b.y0 <= 2 || b.x1 >= width - 2 || b.y1 >= height - 2;
@@ -293,15 +293,37 @@ export function findIllustrations(tone: Gray, pitch: number): Box[] {
     return box;
   });
   // Kästen mit Text vorher aussortieren, sonst verschmelzen sie mit einem Bild daneben.
-  return mergeOverlapping(boxes.filter((b) => !isTextBox(tone, b, pitch)), pitch * 0.8).filter((b) => {
+  return mergeOverlapping(boxes.filter((b) => {
+    if (!isTextBox(tone, b, pitch)) return true;
+    frames.push(b);
+    return false;
+  }), pitch * 0.8).filter((b) => {
     const w = b.x1 - b.x0;
     const h = b.y1 - b.y0;
     if (w < pitch * 3.5 || h < pitch * 2.6) return false;
-    if (isTextBox(tone, b, pitch)) return false;
+    if (isTextBox(tone, b, pitch)) { frames.push(b); return false; }
     if (h < pitch * 5) return true;
     const rhythm = measurePitch(tone, b);
     return !(rhythm && rhythm.strength > 0.35 && Math.abs(rhythm.value - pitch) < pitch * 0.2);
   }).sort((a, b) => a.y0 - b.y0);
+}
+
+/** Liegt in diesem Streifen eine dünne waagrechte Linie? Verlangt wird ein Anteil der Breite am Stück. */
+export function hasRule(img: Gray, strip: Box, share: number): boolean {
+  const [x0, x1] = [Math.max(0, Math.round(strip.x0)), Math.min(img.width, Math.round(strip.x1))];
+  const [y0, y1] = [Math.max(0, Math.round(strip.y0)), Math.min(img.height, Math.round(strip.y1))];
+  if (y1 - y0 < 5 || x1 - x0 < 20) return false;
+  let run = 0;
+  let missing = 0;
+  let at = -1;
+  for (let x = x0; x < x1; x++) {
+    // Die Linie darf leicht schräg verlaufen, aber nicht springen.
+    let best = -1;
+    for (let y = y0; y < y1; y++) if (img.data[y * img.width + x]! < 205 && (at < 0 || Math.abs(y - at) <= 4) && (best < 0 || img.data[y * img.width + x]! < img.data[best * img.width + x]!)) best = y;
+    if (best >= 0) { at = best; run++; missing = 0; } else if (++missing > 5) { run = 0; at = -1; }
+    if (run > (x1 - x0) * share) return true;
+  }
+  return false;
 }
 
 /** Kasten mit Text darin, etwa «Merke». Er ist Text und keine Abbildung. */

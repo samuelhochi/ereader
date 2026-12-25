@@ -1,19 +1,58 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDown, ArrowUp, Bold, Eye, ImagePlus, Italic, Plus, ScanText, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bold, ChevronDown, Eye, ImagePlus, Italic, Plus, ScanText, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { rereadPages } from '../../capture/queue';
 import { shiftStyles, splitByStyles, toggleStyle } from '../../capture/styles';
 import { resizePhoto } from '../../capture/photo';
 import { labelToSortKey } from '../../capture/pageNumber';
-import type { Block, Page, TextKind } from '../../domain/types';
+import type { Block, Layout, Page, TextKind } from '../../domain/types';
 import { db } from '../../db/db';
 import { loadPages, needsReview, saveAsset } from '../../db/library';
 import { trashRecords, updateRecord } from '../../db/repo';
 import { go, useFeedback, useSession } from '../app-state';
-import { AssetImage, Button, Empty, Field, IconButton, MenuButton, pickFiles, Screen, Sheet } from '../components';
+import { AssetImage, Button, Empty, Field, IconButton, MenuButton, pickFiles, Screen, Sheet, Toggle } from '../components';
 import { pageName } from './BookDetail';
 
-const KIND_LABEL: Record<TextKind, string> = { paragraph: 'Absatz', heading: 'Überschrift', item: 'Aufzählungspunkt', caption: 'Bildlegende', footnote: 'Fussnote' };
+/** Überschriften gibt es in drei Stufen, darum steht die Stufe mit in der Auswahl. */
+const KINDS: Array<{ value: string; label: string; kind: TextKind; level?: 1 | 2 | 3 }> = [
+  { value: 'paragraph', label: 'Absatz', kind: 'paragraph' },
+  { value: 'heading1', label: 'Titel', kind: 'heading', level: 1 },
+  { value: 'heading2', label: 'Untertitel', kind: 'heading', level: 2 },
+  { value: 'heading3', label: 'Zwischentitel', kind: 'heading', level: 3 },
+  { value: 'item', label: 'Aufzählungspunkt', kind: 'item' },
+  { value: 'caption', label: 'Bildlegende', kind: 'caption' },
+  { value: 'footnote', label: 'Fussnote', kind: 'footnote' },
+];
+const kindValue = (b: Exclude<Block, { kind: 'image' }>) => (b.kind === 'heading' ? `heading${b.layout?.level ?? 2}` : b.kind);
+
+/** Nächste freie Kastennummer, oder die des Nachbarn, damit beide im selben Kasten stehen. */
+const boxFor = (blocks: Block[], i: number) => blocks[i - 1]?.layout?.box ?? blocks[i + 1]?.layout?.box ?? Math.max(-1, ...blocks.map((b) => b.layout?.box ?? -1)) + 1;
+
+function LayoutControls({ block, box, onChange }: { block: Block; box: number; onChange: (patch: Partial<Layout>) => void }) {
+  const layout = block.layout ?? {};
+  const select = 'field min-h-11 w-full';
+  return (
+    <details className="mt-2">
+      <summary className="flex min-h-11 cursor-pointer items-center text-sm text-muted"><span>Aufbau</span><ChevronDown size={16} className="ml-1" aria-hidden /></summary>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="text-sm">Abstand davor
+          <select className={select} value={layout.space ?? 0} onChange={(e) => onChange({ space: Number(e.target.value) || undefined })}>
+            {[[0, 'Keiner'], [0.25, 'Klein'], [0.5, 'Halbe Zeile'], [1, 'Eine Zeile'], [1.5, '1½ Zeilen'], [2, 'Zwei Zeilen'], [2.5, '2½ Zeilen'], [3, 'Drei Zeilen']].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+          </select>
+        </label>
+        <label className="text-sm">Ausrichtung
+          <select className={select} value={layout.align ?? 'left'} onChange={(e) => onChange({ align: e.target.value === 'left' ? undefined : e.target.value as Layout['align'] })}>
+            <option value="left">Links</option><option value="center">Mitte</option><option value="right">Rechts</option>
+          </select>
+        </label>
+      </div>
+      {block.kind === 'paragraph' && <Toggle label="Erste Zeile einziehen" checked={!!layout.indent} onChange={(on) => onChange({ indent: on || undefined })} />}
+      {(block.kind === 'paragraph' || block.kind === 'item') && <Toggle label="Ganzen Block einrücken" checked={!!layout.inset} onChange={(on) => onChange({ inset: on ? 2 : undefined })} />}
+      <Toggle label="Im Kasten" checked={layout.box !== undefined} onChange={(on) => onChange({ box: on ? box : undefined })} />
+      <Toggle label="Linie darüber" checked={!!layout.rule} onChange={(on) => onChange({ rule: on || undefined })} />
+    </details>
+  );
+}
 
 export function PageEditor({ id }: { id: string }) {
   const page = useLiveQuery(async () => (await db.pages.get(id)) ?? null, [id]);
@@ -53,6 +92,11 @@ function Editor({ page }: { page: Page }) {
     setHint(from === to ? i : -1);
     if (from !== to) setBlocks((l) => l.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, styles: toggleStyle(b.styles, from, to, key) } : b)));
   };
+  const setLayout = (i: number, patch: Partial<Layout>) => setBlocks((l) => l.map((b, k) => {
+    if (k !== i) return b;
+    // Ohne leere Angaben, damit eine zurückgenommene Änderung nicht als Änderung gilt.
+    return { ...b, layout: Object.fromEntries(Object.entries({ ...b.layout, ...patch }).filter(([, v]) => v !== undefined)) as Layout };
+  }));
   const move = (i: number, by: number) => setBlocks((list) => {
     const next = [...list];
     const [item] = next.splice(i, 1);
@@ -111,12 +155,15 @@ function Editor({ page }: { page: Page }) {
         <div key={i} className="mb-4 rounded-xl border border-line p-3">
           <div className="mb-1 flex items-center text-muted">
             {block.kind === 'image' ? <span className="mr-auto text-sm">Abbildung</span> : (
-              <select aria-label="Art des Textes" className="mr-auto min-h-11 bg-transparent text-sm" value={block.kind}
-                onChange={(e) => { const kind = e.target.value as TextKind; setBlocks((l) => l.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, kind } : b))); }}>
-                {(Object.keys(KIND_LABEL) as TextKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+              <select aria-label="Art des Textes" className="mr-auto min-h-11 bg-transparent text-sm" value={kindValue(block)}
+                onChange={(e) => {
+                  const { kind, level } = KINDS.find((k) => k.value === e.target.value)!;
+                  setBlocks((l) => l.map((b, k) => { if (k !== i || b.kind === 'image') return b; const { level: _, ...rest } = b.layout ?? {}; return { ...b, kind, ...((b.layout || level) && { layout: { ...rest, ...(level && { level }) } }) }; }));
+                }}>
+                {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
               </select>
             )}
-            {(block.kind === 'paragraph' || block.kind === 'item') && (
+            {block.kind !== 'image' && block.kind !== 'footnote' && (
               <>
                 <IconButton size={18} icon={Bold} label="Auswahl fett" onMouseDown={(e) => e.preventDefault()} onClick={() => toggle(i, 'bold')} />
                 <IconButton size={18} icon={Italic} label="Auswahl kursiv" onMouseDown={(e) => e.preventDefault()} onClick={() => toggle(i, 'italic')} />
@@ -133,13 +180,14 @@ function Editor({ page }: { page: Page }) {
             </>
           ) : (
             <>
-            <textarea ref={(el) => { if (el) fields.current.set(i, el); else fields.current.delete(i); }} className="field field-sizing-content leading-relaxed" lang="de" aria-label={KIND_LABEL[block.kind]} rows={2} value={block.text} onChange={(e) => setText(i, e.target.value)} />
+            <textarea ref={(el) => { if (el) fields.current.set(i, el); else fields.current.delete(i); }} className="field field-sizing-content leading-relaxed" lang="de" aria-label={KINDS.find((k) => k.value === kindValue(block))!.label} rows={2} value={block.text} onChange={(e) => setText(i, e.target.value)} />
             {hint === i && <p role="status" className="mt-1 text-sm text-muted">Markiere zuerst die Wörter im Text.</p>}
             {!!block.styles?.length && (
               <p className="mt-2 text-sm text-muted">So erscheint es: {splitByStyles(block.text, 0, block.styles).map((t, k) => <span key={k} className={`text-ink ${t.bold ? 'font-bold' : ''} ${t.italic ? 'italic' : ''}`}>{t.text}</span>)}</p>
             )}
             </>
           )}
+          {canEdit && block.kind !== 'footnote' && <LayoutControls block={block} box={boxFor(blocks, i)} onChange={(patch) => setLayout(i, patch)} />}
         </div>
       ))}
       {canEdit && (

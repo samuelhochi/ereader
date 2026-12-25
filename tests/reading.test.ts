@@ -3,7 +3,7 @@ import type { BookSummary } from '../src/db/library';
 import type { Block, Page, ReadingSession } from '../src/domain/types';
 import { parseCsv, toCsv } from '../src/io/exports';
 import { readStyles, shiftStyles, splitByStyles, toggleStyle } from '../src/capture/styles';
-import { buildChunks, buildFlow, buildToc, findChapters, splitByMarks, visibleChapters } from '../src/reader/flow';
+import { buildChunks, buildFlow, buildToc, findChapters, groupBoxes, layoutStyle, splitByMarks, visibleChapters } from '../src/reader/flow';
 import { niceTicks } from '../src/stats/charts';
 import { computeStats } from '../src/stats/stats';
 
@@ -61,6 +61,12 @@ describe('Lesefluss', () => {
     expect(visibleChapters(running, findChapters(running)).size).toBe(0);
     const titled = [page(1, { kind: 'heading', text: 'Zunft der Uhrmacher' }, p('Text.')), { ...page(2, p('Mehr.')), header: '1 Zunft der Uhrmacher' }];
     expect(findChapters(titled).size).toBe(0);
+  });
+  it('fasst Kästen je Seite zusammen und setzt den Aufbau in Masse um', () => {
+    const boxed = (text: string, box: number): Block => ({ kind: 'paragraph', text, layout: { box } });
+    const groups = groupBoxes(buildFlow([page(1, p('Davor.'), boxed('A.', 0), boxed('B.', 0)), page(2, boxed('C.', 0))]));
+    expect(groups.map((g) => [g.boxed, g.items.length])).toEqual([[false, 1], [true, 2], [true, 1]]);
+    expect(layoutStyle({ space: 1.5, indent: true }, 'paragraph')).toMatchObject({ marginTop: '1.5lh', textIndent: '1.4em' });
   });
   it('verliert beim Aufteilen keine Seite', () => {
     const pages = Array.from({ length: 95 }, (_, i) => page(i + 1, p('Ein Satz.')));

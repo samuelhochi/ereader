@@ -118,6 +118,40 @@ describe('Aufzählungen, Zwischentitel und Legenden', () => {
   });
 });
 
+describe('Aufbau wie im Buch', () => {
+  const full = (y: number, extra: Partial<OcrLine> = {}) => line('Eine ganz gewöhnliche Zeile des Haupttextes', y, extra);
+  const lower = (y: number) => [0, 50, 100, 150].map((d) => full(y + d));
+  it('unterscheidet Titel und Untertitel nach Grösse und merkt sich den Abstand', () => {
+    const blocks = reflow([line('Der letzte Meister', 100, { x0: 300, x1: 700, y1: 160 }), line('Ein Brief aus der Stadt', 190, { x0: 330, x1: 670, y1: 230 }), ...lower(330)]);
+    expect(blocks.map((b) => [b.kind, b.layout.level, b.layout.align])).toEqual([['heading', 1, 'center'], ['heading', 2, 'center'], ['paragraph', undefined, undefined]]);
+    expect(blocks[2]!.layout.space).toBeGreaterThanOrEqual(1);
+  });
+  it('merkt sich Einzüge', () => {
+    const blocks = reflow([...lower(200), full(400, { x0: 140 }), full(450), full(500)]);
+    expect(blocks.map((b) => !!b.layout.indent)).toEqual([false, true]);
+  });
+  it('hält ein eingerücktes Zitat zusammen', () => {
+    const quote = [450, 500, 550].map((y) => full(y, { x0: 180, x1: 820 }));
+    const blocks = reflow([...lower(200), ...quote, ...lower(650)]);
+    expect(blocks).toHaveLength(3);
+    expect(blocks[1]!.layout.inset).toBeGreaterThan(1);
+    expect(blocks[1]!.layout.indent).toBeUndefined();
+  });
+  it('behält die Zeilen eines Gedichts', () => {
+    const poem = ['Die Glocke schweigt am Morgen,', 'der Turm steht ohne Licht,', 'die Stunde bleibt verborgen'].map((t, i) => line(t, 450 + i * 50, { x1: 480 }));
+    expect(reflow([...lower(200), ...poem, ...lower(650)])[1]!.text.split('\n')).toHaveLength(3);
+  });
+  it('liest nummerierte Punkte als Liste, einzelne Daten nicht', () => {
+    const list = reflow([...lower(200), line('1. Das Gewicht ersetzen', 400, { x1: 500 }), line('2. Den Zeiger richten', 450, { x1: 480 }), ...lower(550)]);
+    expect(list.filter((b) => b.kind === 'item').map((b) => [b.layout.marker, b.text])).toEqual([['1.', 'Das Gewicht ersetzen'], ['2.', 'Den Zeiger richten']]);
+    expect(reflow([...lower(200), line('3. Mai war der Turm wieder offen und alle kamen', 400), ...lower(450)]).some((b) => b.kind === 'item')).toBe(false);
+  });
+  it('fasst Text im Kasten zusammen und übernimmt die Linie unter dem Titel', () => {
+    const blocks = reflow([...lower(200), line('Bedingungen:', 460, { x0: 120, x1: 300 }), line('Höherer Lohn', 520, { x0: 120, x1: 320, ruled: true }), ...lower(640)], [], [{ x0: 100, x1: 900, y0: 440, y1: 580 }]);
+    expect(blocks.map((b) => [b.layout.box, !!b.layout.rule])).toEqual([[undefined, false], [0, false], [0, true], [undefined, false]]);
+  });
+});
+
 describe('Lesedurchgänge', () => {
   it('nimmt je Zeile die sicherere Lesung und ergänzt fehlende', () => {
     const merged = mergePasses([line('Dcr Zug', 100, { confidence: 60 }), line('hielt an', 150)], [line('Der Zug', 101, { confidence: 93 }), line('im Regen', 200)]);

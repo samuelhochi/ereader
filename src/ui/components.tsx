@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronLeft, Ellipsis, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from 'react';
 import type { Book } from '../domain/types';
 import { db } from '../db/db';
 
@@ -198,11 +198,11 @@ export function useBlobUrl(blob: Blob | undefined | null): string | undefined {
   return url;
 }
 
-export function AssetImage({ id, alt, className }: { id: string; alt: string; className?: string }) {
+export function AssetImage({ id, alt, className, style }: { id: string; alt: string; className?: string; style?: CSSProperties }) {
   const asset = useLiveQuery(() => db.assets.get(id), [id]);
   const url = useBlobUrl(asset?.blob);
   if (!url) return <span className={`block bg-card ${className ?? ''}`} />;
-  return <img src={url} alt={alt} className={className} draggable={false} />;
+  return <img src={url} alt={alt} className={className} style={style} draggable={false} />;
 }
 
 const COVER_TONES = ['#28415a', '#5a3b34', '#3a4f3f', '#4a3f5c', '#6a5530', '#2f5057'];

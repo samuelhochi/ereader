@@ -1,5 +1,5 @@
 import { splitByStyles } from '../capture/styles';
-import type { TextKind, TextStyle } from '../domain/types';
+import type { Layout, TextKind, TextStyle } from '../domain/types';
 import { findChapters, visibleChapters } from '../reader/flow';
 import { strFromU8 } from 'fflate';
 import { continuesAcrossPages, joinLines } from '../capture/reflow';
@@ -245,12 +245,12 @@ export async function exportBookPdf(bookId: string): Promise<void> {
   pdf.addPage();
   y = top;
 
-  const items: Array<{ kind: TextKind; text: string; styles?: TextStyle[] } | { kind: 'image'; assetId: string }> = [];
+  const items: Array<({ kind: TextKind; text: string; styles?: TextStyle[] } | { kind: 'image'; assetId: string }) & { layout?: Layout; box?: string }> = [];
   const chapters = findChapters(pages, book);
   const shown = visibleChapters(pages, chapters);
   for (const page of pages) {
     const chapter = shown.get(page.id);
-    if (chapter) items.push({ kind: 'heading', text: chapter });
+    if (chapter) items.push({ kind: 'heading', text: chapter, layout: { level: 1, space: 1 } });
     page.blocks.forEach((b, i) => {
       const last = items.findLast((item) => item.kind !== 'footnote' && item.kind !== 'image' && item.kind !== 'caption');
       if (i === 0 && !chapter && b.kind === 'paragraph' && (last?.kind === 'paragraph' || last?.kind === 'item') && continuesAcrossPages(last.text, b.text)) {
@@ -259,53 +259,103 @@ export async function exportBookPdf(bookId: string): Promise<void> {
         last.styles = [...(last.styles ?? []).map((s) => ({ ...s, end: Math.min(s.end, offset) })), ...(b.styles ?? []).map((s) => ({ ...s, start: s.start + offset, end: s.end + offset }))];
         last.text = joined;
       }
-      else items.push({ ...b });
+      else items.push({ ...b, ...(b.layout?.box !== undefined && { box: `${page.id}:${b.layout.box}` }) });
     });
   }
   // jsPDF setzt Text ohne Unterschneidung, also muss auch ohne gemessen werden.
   const widthOf = (text: string) => (pdf.getStringUnitWidth(text, { doKerning: false }) * pdf.getFontSize()) / pdf.internal.scaleFactor;
+  const LINE = 6;
+  // Kasten: Der Rahmen wird gezeichnet, sobald sein Ende oder das Seitenende feststeht.
+  let frame: { id: string; from: number } | null = null;
+  const closeFrame = () => {
+    if (frame) pdf.setLineWidth(0.2).rect(left, frame.from, right - left, y - LINE + 2 - frame.from);
+    frame = null;
+  };
+  const turn = () => {
+    const open = frame?.id;
+    closeFrame();
+    pdf.addPage();
+    y = top;
+    if (open) frame = { id: open, from: top - 5 };
+  };
   for (const item of items) {
+    const { layout } = item;
+    if (frame && (frame as { id: string }).id !== item.box) { closeFrame(); y += LINE; }
+    if (y > top) y += (layout?.space ?? 0) * LINE;
     if (item.kind === 'image') {
       const asset = await db.assets.get(item.assetId);
       if (!asset || !/jpeg|png/.test(asset.mime)) continue;
       const data = await asDataUrl(asset.blob);
       const size = pdf.getImageProperties(data);
-      const width = Math.min(right - left, size.width * 0.12);
-      const height = Math.min(200, (width * size.height) / size.width);
-      if (y + height > bottom) { pdf.addPage(); y = top; }
-      pdf.addImage(data, asset.mime === 'image/png' ? 'PNG' : 'JPEG', 105 - (height * size.width) / size.height / 2, y, (height * size.width) / size.height, height);
-      y += height + 8;
+      const wanted = layout?.width ? (right - left) * layout.width : Math.min(right - left, size.width * 0.12);
+      const height = Math.min(200, (wanted * size.height) / size.width);
+      const width = (height * size.width) / size.height;
+      if (y - 4 + height > bottom) turn();
+      const x = !layout?.width || layout.align === 'center' ? (left + right - width) / 2 : layout.align === 'right' ? right - width : left;
+      pdf.addImage(data, asset.mime === 'image/png' ? 'PNG' : 'JPEG', x, y - 4, width, height);
+      y += height + 4;
       continue;
     }
     const heading = item.kind === 'heading';
-    const step = heading ? 7.5 : item.kind === 'footnote' ? 4.5 : item.kind === 'caption' ? 5 : 6;
-    const start = item.kind === 'item' ? left + 6 : left;
-    pdf.setFontSize(heading ? 16 : item.kind === 'footnote' ? 9 : item.kind === 'caption' ? 10 : 12);
-    if (heading) y += 6;
-    // Wort für Wort setzen, damit fett und kursiv innerhalb einer Zeile möglich sind.
-    let x = start;
-    if (item.kind === 'caption') {
-      pdf.setFont('times', 'italic');
-      x = Math.max(start, (left + right - widthOf(pdfText(item.text))) / 2);
-    }
+    const level = layout?.level ?? 2;
+    const size = heading ? [20, 16, 13.5][level - 1]! : item.kind === 'footnote' ? 9 : item.kind === 'caption' ? 10 : layout?.small ? 10.5 : 12;
+    const step = heading ? size * 0.47 : item.kind === 'footnote' ? 4.5 : item.kind === 'caption' ? 5 : layout?.small ? 5.2 : LINE;
+    pdf.setFontSize(size);
+    if (heading && !layout) y += 6;
     // Eine Überschrift soll nicht allein am Seitenende stehen.
-    if (y > (heading ? bottom - 20 : bottom)) { pdf.addPage(); y = top; }
-    if (item.kind === 'item') pdf.circle(left + 2.5, y - 1.3, 0.7, 'F');
-    for (const word of item.text.matchAll(/\S+/g)) {
-      const parts = splitByStyles(word[0], word.index, item.styles).map((p) => ({
-        text: pdfText(p.text), font: heading || (p.bold && !p.italic) ? 'bold' : p.bold ? 'bolditalic' : p.italic || item.kind === 'caption' ? 'italic' : 'normal',
-      }));
-      const widths = parts.map((p) => { pdf.setFont('times', p.font); return widthOf(p.text); });
-      if (x > start && x + widths.reduce((s, w) => s + w, 0) > right) {
-        x = start;
-        y += step;
-        if (y > bottom) { pdf.addPage(); y = top; }
-      }
-      parts.forEach((p, i) => { pdf.setFont('times', p.font).text(p.text, x, y); x += widths[i]!; });
-      x += widthOf(' ');
+    if (y > (heading ? bottom - 20 : bottom)) turn();
+    if (item.box && !frame) { if (y > top) y += 4; frame = { id: item.box, from: y - 5 }; }
+    if (layout?.rule) {
+      if (item.box) { pdf.setLineWidth(0.2).line(left, y - 4, right, y - 4); y += 2; } else { pdf.setLineWidth(0.2).line(80, y - 4, 130, y - 4); y += LINE; }
     }
-    y += step + (heading ? 3 : 2);
+    const pad = item.box ? 3 : 0;
+    const inset = (layout?.inset ?? 0) * 3;
+    const hang = item.kind !== 'item' ? 0 : layout?.marker ? 7 : 5;
+    const from = left + pad + inset + hang;
+    const to = right - pad - (item.kind === 'item' ? 0 : inset);
+    // Wort für Wort umbrechen, damit fett und kursiv innerhalb einer Zeile möglich sind.
+    type Part = { text: string; font: string; width: number };
+    const rows: Array<{ parts: Part[]; width: number }> = [{ parts: [], width: 0 }];
+    const indent = layout?.indent ? 6 : 0;
+    const plainFont = heading ? (layout?.level && !item.styles?.length && layout.align ? 'normal' : 'bold') : item.kind === 'caption' && !layout ? 'italic' : 'normal';
+    let end = 0;
+    for (const word of item.text.matchAll(/\S+/g)) {
+      const parts: Part[] = splitByStyles(word[0], word.index, item.styles).map((p) => {
+        const font = p.bold && p.italic ? 'bolditalic' : p.bold ? 'bold' : p.italic ? 'italic' : plainFont;
+        pdf.setFont('times', font);
+        const text = pdfText(p.text);
+        return { text, font, width: widthOf(text) };
+      });
+      const width = parts.reduce((s, p) => s + p.width, 0);
+      const gap = widthOf(' ');
+      let row = rows[rows.length - 1]!;
+      const limit = to - from - (rows.length === 1 ? indent : 0);
+      if (row.parts.length && (item.text.slice(end, word.index).includes('\n') || row.width + gap + width > limit)) rows.push(row = { parts: [], width: 0 });
+      if (row.parts.length) { row.parts.push({ text: '', font: '', width: gap }); row.width += gap; }
+      row.parts.push(...parts);
+      row.width += width;
+      end = word.index + word[0].length;
+    }
+    rows.forEach((row, i) => {
+      if (y > bottom) turn();
+      if (i === 0 && item.kind === 'item') {
+        if (layout?.marker) pdf.setFont('times', 'normal').text(pdfText(layout.marker), from - hang + 0.5, y);
+        else pdf.circle(from - hang + 1.5, y - 1.3, 0.7, 'F');
+      }
+      const align = layout?.align ?? (item.kind === 'caption' && !layout ? 'center' : undefined);
+      let x = align === 'center' ? (from + to - row.width) / 2 : align === 'right' ? to - row.width : from + (i === 0 ? indent : 0);
+      for (const p of row.parts) {
+        if (p.text) pdf.setFont('times', p.font).text(p.text, x, y);
+        x += p.width;
+      }
+      y += step;
+    });
+    // Seiten ohne gemerkten Aufbau behalten die bisherigen Abstände.
+    if (heading) y += 1.5;
+    if (!layout) y += heading ? 1.5 : 2;
+    else if (item.kind === 'footnote' || item.kind === 'caption') y += 2;
   }
+  closeFrame();
   await deliver(pdf.output('blob'), `${safeName(book.title)}.pdf`);
 }
 

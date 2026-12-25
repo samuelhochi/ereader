@@ -9,7 +9,7 @@ import { go, useFeedback, useSession } from '../ui/app-state';
 import { AssetImage, Button, Empty, IconButton, Screen } from '../ui/components';
 import { ContentsSheet, DisplayPanel, HighlightSheet, SearchSheet, SelectionBar } from './ReaderPanels';
 import { splitByStyles } from '../capture/styles';
-import { buildChunks, buildFlow, findChapters, FONTS, splitByMarks, visibleChapters, type FlowItem, type Segment } from './flow';
+import { buildChunks, buildFlow, findChapters, FONTS, groupBoxes, layoutStyle, splitByMarks, visibleChapters, type FlowItem, type Segment } from './flow';
 import { useReadingTime } from './useReadingTime';
 import { useSpeech } from './useSpeech';
 
@@ -505,19 +505,28 @@ function FlowView({ items, highlights }: { items: FlowItem[]; highlights: Highli
     }
     return map;
   }, [highlights]);
-  return items.map((item, i) => {
+  const view = (item: FlowItem, first: boolean) => {
+    if (item.kind === 'chapter') return <h2 key={item.key} className="chapter"><span data-page-start={item.pageId} />{item.title}</h2>;
+    const { layout } = item;
+    const style = layout && layoutStyle(first ? { ...layout, space: 0 } : layout, item.kind, 'segments' in item && item.segments.some((s) => s.text.includes('\n')));
+    const rule = layout?.rule && !first ? ' ruled' : '';
     if (item.kind === 'image') {
       return (
-        <figure key={item.key}>
+        <figure key={item.key} style={{ ...style, ...(layout?.align !== 'center' && layout?.width && { textAlign: layout.align ?? 'left' }) }}>
           {item.startsPage && <span data-page-start={item.pageId} />}
-          <AssetImage id={item.assetId} alt={item.alt} />
+          <AssetImage id={item.assetId} alt={item.alt} style={layout?.width ? { width: `${Math.max(40, layout.width * 100)}%` } : undefined} />
         </figure>
       );
     }
-    if (item.kind === 'chapter') return <h2 key={item.key} className="chapter"><span data-page-start={item.pageId} />{item.title}</h2>;
     const content = item.segments.map((s) => <SegmentView key={`${s.pageId}:${s.blockIndex}`} segment={s} highlights={byBlock.get(`${s.pageId}:${s.blockIndex}`)} />);
-    if (item.kind === 'footnote' || item.kind === 'item' || item.kind === 'caption') return <p key={item.key} className={item.kind}>{content}</p>;
-    return item.kind === 'heading' ? <h2 key={item.key}>{content}</h2> : <p key={item.key} className={i === 0 ? 'first' : undefined}>{content}</p>;
+    if (item.kind === 'heading') return <h2 key={item.key} style={style} className={layout ? `laid level-${layout.level ?? 2}${rule}` : undefined}>{content}</h2>;
+    const name = item.kind === 'paragraph' ? (first ? 'first' : '') : item.kind;
+    return <p key={item.key} style={style} data-marker={item.kind === 'item' ? layout?.marker ?? '•' : undefined} className={`${name}${layout ? ' laid' : ''}${rule}`}>{content}</p>;
+  };
+  let first = true;
+  return groupBoxes(items).map((group) => {
+    const content = group.items.map((item, i) => { const node = view(item, first || (group.boxed && i === 0)); first = false; return node; });
+    return group.boxed ? <div key={group.key} className="box">{content}</div> : content;
   });
 }
 

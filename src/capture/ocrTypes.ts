@@ -17,6 +17,8 @@ export interface OcrLine {
   marked?: string;
   /** Aufzählungspunkt vor der Zeile: linke Kante des Textes dahinter. */
   bullet?: number;
+  /** Gedruckte Linie zwischen der vorigen und dieser Zeile. */
+  ruled?: boolean;
 }
 
 export function median(values: number[]): number {

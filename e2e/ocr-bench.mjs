@@ -64,18 +64,27 @@ try {
           Fussnoten: wordErrors(want.notes.join(' '), of('footnote')) <= 0.2, Absätze: got.blocks.filter((b) => b.kind === 'paragraph').length === want.body.length,
         };
         if (want.items) {
-          const styled = (key) => got.blocks.flatMap((b) => (b.styles ?? []).filter((x) => x[key]).map((x) => (b.kind === 'item' ? '' : b.text.slice(x.start, x.end)))).join(' ').trim();
+          const styled = (key) => got.blocks.flatMap((b) => (b.styles ?? []).filter((x) => x[key]).map((x) => (b.kind !== 'paragraph' ? '' : b.text.slice(x.start, x.end)))).join(' ').trim();
           parts.Aufzählung = JSON.stringify(got.blocks.filter((b) => b.kind === 'item').map((b) => words(b.text).join(' '))) === JSON.stringify(want.items.map((t) => words(t).join(' ')));
           parts.Legende = wordErrors(want.caption, of('caption')) < 0.1;
           parts.Fett = words(styled('bold')).join(' ') === words(want.bold).join(' ');
           parts.Kursiv = words(styled('italic')).join(' ') === words(want.italic).join(' ');
+        }
+        if (want.plan) {
+          const text = got.blocks.filter((b) => b.kind !== 'image');
+          parts.Aufbau = text.length === want.plan.length && want.plan.every((w, i) => {
+            const { kind, layout = {}, text: t } = text[i];
+            const ok = kind === w.kind && ['level', 'align', 'marker'].every((k) => layout[k] === w[k]) && ['indent', 'inset', 'rule'].every((k) => !!layout[k] === !!w[k] || (k === 'inset' && w.lines)) && t.split('\n').length === (w.lines ?? 1);
+            if (!ok) console.log('   Aufbau', i, JSON.stringify(w), JSON.stringify({ kind, layout }), t.slice(0, 40));
+            return ok;
+          });
         }
         const bad = Object.entries(parts).filter(([, ok]) => !ok).map(([k]) => k);
         failures += bad.length;
         lines.push(`${bad.length ? 'FEHL' : 'OK  '} Wortfehler ${(errors * 100).toFixed(1)} %, Bilder ${images}/${want.images}, Zahl ${got.number}/${want.number}, Titel ${JSON.stringify(got.header ?? null)}, Sicherheit ${got.confidence}${bad.length ? ` | falsch: ${bad.join(', ')}` : ''}`);
       });
       console.log(`${s.name} (${result.seconds.toFixed(1)} s)\n  ${lines.join('\n  ')}`);
-      if (show) for (const p of result.pages) for (const b of p.blocks) console.log(`    [${b.kind}] ${b.text ?? ''}`);
+      if (show) for (const p of result.pages) for (const b of p.blocks) console.log(`    [${b.kind}] ${JSON.stringify(b.layout ?? {})} ${b.text ?? ''}`);
     }
     await page.close();
   }));

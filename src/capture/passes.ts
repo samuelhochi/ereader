@@ -19,6 +19,8 @@ function mixWords(line: OcrLine, other: OcrLine): OcrLine {
   return { ...line, words, text: words.map((w, i) => w.text + (gaps[i] ?? '')).join('') };
 }
 
+const LIST_NUMBER = /^\s*(\d{1,2}|[ıIl|]|[a-z])[.)]\s+/;
+
 /** Vereint zwei Lesedurchgänge. Bei jeder Zeile gilt die sicherere Lesung. */
 export function mergePasses(first: OcrLine[], second: OcrLine[]): OcrLine[] {
   const overlaps = (a: OcrLine, b: OcrLine) => {
@@ -36,7 +38,12 @@ export function mergePasses(first: OcrLine[], second: OcrLine[]): OcrLine[] {
     own.forEach((l) => done.add(l));
     others.forEach((o) => rest.delete(o));
     const total = (list: OcrLine[]) => list.reduce((s, l) => s + score(l), 0);
-    const better = total(others) > total(own) ? others : own;
+    let better = total(others) > total(own) ? others : own;
+    // Fehlt in einer Lesung nur die Nummer der Liste, gilt die vollständige.
+    const complete = (a: OcrLine[], b: OcrLine[]) => a.length === 1 && b.length === 1 && LIST_NUMBER.test(a[0]!.text) && !LIST_NUMBER.test(b[0]!.text)
+      && a[0]!.text.trim().replace(LIST_NUMBER, '').slice(0, 8) === b[0]!.text.trim().slice(0, 8);
+    if (complete(others, own)) better = others;
+    else if (complete(own, others)) better = own;
     result.push(...(own.length === 1 && others.length === 1 ? [mixWords(better[0]!, better === own ? others[0]! : own[0]!)] : better));
   }
   result.push(...[...rest].filter((l) => l.confidence >= 60));
@@ -88,7 +95,7 @@ export function dropOutside(lines: OcrLine[], pitch: number): OcrLine[] {
   if (wide.length < 3) return lines;
   const from = Math.min(...wide.map((l) => l.x0));
   const to = Math.max(...wide.map((l) => l.x1));
-  return lines.filter((l) => (l.x0 < to + pitch * 0.2 && l.x1 > from - pitch * 0.2) || /^\W*\d{1,4}\W*$/.test(l.text));
+  return lines.filter((l) => (l.x0 < to + pitch * 0.2 && l.x1 > from - pitch * 0.2) || (/^\W*\d{1,4}\W*$/.test(l.text) && !/^\W*1\W*$/.test(l.text))); // Eine einzelne 1 ausserhalb ist die Papierkante.
 }
 
 /** Höhenbereiche der obersten und der untersten Zeile. Nur dort steht die Seitenzahl. */

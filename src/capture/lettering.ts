@@ -74,9 +74,12 @@ export function markStyles(img: Gray, lines: OcrLine[]): void {
   const upright = median(shapes.map((s) => s.slant));
   // Auf einer ganz kursiven Seite ist der Mittelwert selbst geneigt.
   const base = Math.abs(upright) >= 7 ? 0 : upright;
+  const size = median(items.map((i) => i.line.size ?? i.line.y1 - i.line.y0));
   for (const { line, words } of items) {
+    // Grössere Schrift hat von selbst dickere Striche.
+    const larger = Math.max(1, (line.size ?? line.y1 - line.y0) / size);
     for (const w of words) if (w.shape) {
-      w.bold = w.shape.stroke > usual * 1.33;
+      w.bold = w.shape.stroke > usual * 1.33 * (larger > 1.12 ? larger : 1);
       w.italic = w.shape.slant - base >= 7 && w.shape.slant < 22;
     }
     // Neben einem kursiven Wort genügt eine schwächere Neigung.
@@ -111,7 +114,7 @@ export function trimMargin(lines: OcrLine[], pitch: number): void {
     const tokens = line.text.trim().split(/\s+/);
     if (tokens.length !== line.words.length) continue;
     let skip = 0;
-    while (skip < tokens.length - 1 && line.words[skip]!.x1 < edge - pitch * 0.25 && letterCount(tokens[skip]!) <= 1) skip++;
+    while (skip < tokens.length - 1 && line.words[skip]!.x1 < edge - pitch * 0.25 && letterCount(tokens[skip]!) <= 1 && !/^[\da-zıIl|][.)]$/.test(tokens[skip]!)) skip++;
     if (skip === 0) continue;
     line.words = line.words.slice(skip);
     line.text = tokens.slice(skip).join(' ');

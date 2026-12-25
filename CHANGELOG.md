@@ -1,5 +1,18 @@
 # Änderungen
 
+## 1.3.0 – 25.12.2026
+
+Der Text ist aufgebaut wie im gedruckten Buch und passt sich weiterhin an Schrift und Bildschirm an.
+
+- Titel, Untertitel und Zwischentitel werden nach Schriftgrösse unterschieden, auch im Inhaltsverzeichnis
+- Einzüge, Abstände zwischen Absätzen, zentrierter und rechtsbündiger Text werden übernommen
+- Zitate bleiben eingerückt, Gedichte und Adressen behalten ihre Zeilen
+- Kästen mit Rahmen und Titelzeile, Trennlinien und nummerierte Listen werden erkannt
+- Abbildungen behalten ihre Breite und Lage im Verhältnis zum Text
+- Das PDF zeigt denselben Aufbau
+- Beim Korrigieren lässt sich der Aufbau jedes Absatzes ändern
+- Seiten mit unregelmässigen Zeilenabständen werden genauer gelesen
+
 ## 1.2.0 – 25.12.2026
 
 Verbessert anhand echter Buchfotos.

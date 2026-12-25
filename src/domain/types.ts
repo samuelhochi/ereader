@@ -77,9 +77,36 @@ export interface TextStyle { start: number; end: number; bold?: boolean; italic?
 /** `item` ist ein Punkt einer Aufzählung, `caption` die Legende zur Abbildung darüber. */
 export type TextKind = 'heading' | 'paragraph' | 'item' | 'caption' | 'footnote';
 
+/**
+ * Aufbau im gedruckten Buch. Alle Masse sind relativ zu Zeile und Schriftgrösse, damit sich
+ * der Text weiterhin an Bildschirm und Schrift anpasst. Zeilenumbrüche im Text sind gewollt,
+ * etwa in Gedichten und Adressen.
+ */
+export interface Layout {
+  /** Zusätzlicher Abstand davor, in Zeilen. */
+  space?: number;
+  /** Erste Zeile eingezogen. */
+  indent?: boolean;
+  align?: 'center' | 'right';
+  /** Ganzer Block eingerückt, in Schriftgrössen. */
+  inset?: number;
+  /** Stufe einer Überschrift: Titel, Untertitel, Zwischentitel. */
+  level?: 1 | 2 | 3;
+  /** Kleiner gedruckt als der Haupttext. */
+  small?: boolean;
+  /** Aufeinanderfolgende Blöcke mit derselben Nummer stehen im selben Kasten. */
+  box?: number;
+  /** Linie über dem Block. */
+  rule?: boolean;
+  /** Zeichen vor einem Aufzählungspunkt, zum Beispiel «1.». Ohne Angabe ein Punkt. */
+  marker?: string;
+  /** Breite einer Abbildung im Verhältnis zum Text, 0 bis 1. */
+  width?: number;
+}
+
 export type Block =
-  | { kind: TextKind; text: string; styles?: TextStyle[] }
-  | { kind: 'image'; assetId: Id; alt: string };
+  | { kind: TextKind; text: string; styles?: TextStyle[]; layout?: Layout }
+  | { kind: 'image'; assetId: Id; alt: string; layout?: Layout };
 
 export type NumberSource = 'detected' | 'inferred' | 'manual' | 'missing';
 

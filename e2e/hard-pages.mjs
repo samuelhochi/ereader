@@ -31,6 +31,25 @@ export const HARD = [
   { name: 'kleines-foto', lang: 'de', header: 'Das Haus des Uhrmachers', number: '54', place: 'header-left', text: [4, 5, 0, 1, 2], curve: 30, tilt: -1, blur: 1, spine: 'right', scale: 0.62 },
   { name: 'englisch', lang: 'en', header: 'THE MAP ROOM', number: '113', place: 'header-right', text: [0, 1, 2, 3], notes: NOTES_EN, drawing: true, curve: 45, tilt: 1.2, blur: 1.8, spine: 'left', neighbour: true },
   { name: 'auszeichnungen', lang: 'de', header: '3 Die Zunft der Uhrmacher', number: '71', place: 'bottom', rich: true, text: [], picture: true, curve: 48, tilt: 1.6, blur: 1.6, spine: 'left', pattern: true },
+  { name: 'aufbau', lang: 'de', header: null, number: '83', place: 'bottom', plan: true, text: [], curve: 40, tilt: -1.4, blur: 1.4, spine: 'right' },
+];
+
+/** Titel, Untertitel, Einzüge, Zitat, Gedicht, nummerierte Liste, Linie und Unterschrift. */
+export const PLAN = [
+  ['h1', 'Der letzte Meister', { kind: 'heading', level: 1, align: 'center' }],
+  ['h4', 'Ein Brief aus der Lindenstrasse', { kind: 'heading', level: 2, align: 'center' }],
+  ['p', 'Im Archiv lag ein Brief ohne Umschlag. Niemand wusste, wie er dorthin gekommen war, und niemand hatte ihn je vermisst. Das Papier war dünn und an den Rändern braun.', { kind: 'paragraph' }],
+  ['p', 'Martha las ihn zweimal. Die Schrift war klein und sauber, als hätte jemand jedes Wort zuerst auf einem anderen Blatt geübt und dann übertragen.', { kind: 'paragraph', indent: true }],
+  ['blockquote', 'Wer eine Uhr öffnet, der öffnet auch die Zeit, die in ihr vergangen ist. Darum soll man es nur tun, wenn man sie wieder schliessen kann, und zwar ohne Eile.', { kind: 'paragraph', inset: true }],
+  ['p', 'Darunter standen vier Zeilen, die sie schon kannte:', { kind: 'paragraph' }],
+  ['pre', 'Die Glocke schweigt am Morgen,\nder Turm steht ohne Licht,\ndie Stunde bleibt verborgen,\ndie Zeiger drehn sich nicht.', { kind: 'paragraph', lines: 4 }],
+  ['p', 'Auf der Rückseite hatte der Meister notiert, was noch zu tun war:', { kind: 'paragraph' }],
+  ['ol', '1. Das Gewicht ersetzen und die Kette ölen', { kind: 'item', marker: '1.' }],
+  ['ol', '2. Den Zeiger richten, bevor der erste Schnee auf das Zifferblatt fällt und das Werk einfriert', { kind: 'item', marker: '2.' }],
+  ['ol', '3. Den Schlüssel dem Rat zurückgeben', { kind: 'item', marker: '3.' }],
+  ['hr'],
+  ['p', 'Mehr stand nicht da, nur ein Name und ein Datum.', { kind: 'paragraph', rule: true }],
+  ['address', 'Johann, im November', { kind: 'paragraph', align: 'right' }],
 ];
 
 /** Fett, kursiv, Aufzählung, Zwischentitel, Kasten und Bildlegende auf einer Seite. */
@@ -53,6 +72,7 @@ const pageOf = (s, lang) => {
     const of = (kind) => RICH.filter((r) => r[0] === kind).map((r) => strip(r[1]));
     return { header: s.header, heading: of('h3')[0], number: s.number, body: [...of('p'), 'Bedingungen:'], items: [...of('li'), ...RICH.find((r) => r[0] === 'box')[2]], caption: of('caption')[0], bold: 'streng überwacht wurden', italic: 'eine Ordnung der kleinen Dinge', notes: [], images: 1 };
   }
+  if (s.plan) return { header: null, heading: `${PLAN[0][1]} ${PLAN[1][1]}`, number: s.number, body: PLAN.filter((r) => r[2]?.kind === 'paragraph').map((r) => r[1]), plan: PLAN.filter((r) => r[2]).map((r) => r[2]), notes: [], images: 0 };
   const texts = lang === 'en' ? EN : DE;
   return { header: s.header ?? null, heading: s.heading ?? null, number: s.number, body: s.text.map((i) => texts[i]), notes: s.notes ?? [], images: s.picture || s.drawing ? 1 : 0 };
 };
@@ -66,6 +86,7 @@ function sheet(p, lang) {
   const n = `<span>${p.number}</span>`;
   const head = p.header ? `<header class="${p.place}">${p.place === 'header-left' ? n : ''}<i>${p.header}</i>${p.place === 'header-right' ? n : ''}</header>` : '';
   const paragraphs = p.text.map((i) => `<p>${texts[i]}</p>`);
+  if (p.plan) paragraphs.push(...PLAN.map(([tag, t]) => (tag === 'hr' ? '<hr>' : tag === 'ol' ? `<div class="ol"><b>${t.slice(0, 2)}</b>${t.slice(3)}</div>` : `<${tag}>${t}</${tag}>`)));
   if (p.rich) paragraphs.push(...RICH.map(([kind, t, items]) => (kind === 'picture' ? picture.replace('width:86%', 'width:62%')
     : kind === 'box' ? `<div class="box"><div>${t}</div><ul><i>${items.map((i) => `<li>${i}</li>`).join('')}</i></ul></div>` : `<${kind === 'caption' ? 'figcaption' : kind}>${t}</${kind === 'caption' ? 'figcaption' : kind}>`)));
   else if (p.picture) paragraphs.splice(1, 0, picture);
@@ -88,7 +109,7 @@ export async function renderHard(browser, folder) {
     await page.setContent(`<style>
       body{margin:0;display:flex;background:#f3eee3} section{width:${FLAT.width}px;height:${FLAT.height}px;padding:210px 170px 0;box-sizing:border-box;position:relative;font:37px/1.42 Georgia,serif;color:#24211e}
       p{margin:0;text-align:justify;text-indent:1.5em;hyphens:auto} h2{font-size:60px;margin:170px 0 70px;font-weight:600} h2+p{text-indent:0}
-      li{list-style:none;position:relative;padding-left:44px;text-align:justify;hyphens:auto} li::before{content:'';position:absolute;left:8px;top:21px;width:13px;height:13px;border-radius:9px;background:#24211e} ul{margin:12px 0;padding:0} h3{font:400 41px Georgia,serif;text-align:center;margin:74px 0 30px} h3+p{text-indent:0} figcaption{font-style:italic;font-size:34px;margin-top:-18px;text-align:center} .box{border:3px solid #333;margin:44px 0;padding:0 18px} .box div{border-bottom:3px solid #333;margin:0 -18px;padding:6px 18px}
+      li{list-style:none;position:relative;padding-left:44px;text-align:justify;hyphens:auto} li::before{content:'';position:absolute;left:8px;top:21px;width:13px;height:13px;border-radius:9px;background:#24211e} ul{margin:12px 0;padding:0} h3{font:400 41px Georgia,serif;text-align:center;margin:74px 0 30px} h3+p{text-indent:0} figcaption{font-style:italic;font-size:34px;margin-top:-18px;text-align:center} h1{font:400 78px Georgia,serif;text-align:center;margin:0 0 26px} h4{font:400 50px Georgia,serif;text-align:center;margin:0 0 80px} h4+p,blockquote+p,pre+p,hr+p{text-indent:0!important} blockquote{margin:44px 90px;text-align:justify;hyphens:auto;text-indent:0} pre{font:inherit;margin:40px 0 40px 90px} .ol{position:relative;padding-left:62px} .ol b{font-weight:400;position:absolute;left:0} hr{border:0;border-top:3px solid #333;width:40%;margin:52px auto} address{font-style:normal;text-align:right;margin-top:40px} .box{border:3px solid #333;margin:44px 0;padding:0 18px} .box div{border-bottom:3px solid #333;margin:0 -18px;padding:6px 18px}
       header{position:absolute;top:118px;left:170px;right:170px;display:flex;font-size:32px;justify-content:center} header.header-left span{position:absolute;left:0} header.header-right span{position:absolute;right:0}
       footer{position:absolute;bottom:90px;left:0;right:0;text-align:center;font-size:33px}
       aside{position:absolute;left:170px;right:170px;bottom:170px;font-size:28px;line-height:1.35} aside::before{content:'';display:block;width:240px;border-top:2px solid #333;margin-bottom:16px}

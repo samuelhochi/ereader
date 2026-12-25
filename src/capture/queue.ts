@@ -103,7 +103,7 @@ async function processCapture(capture: Capture): Promise<void> {
   const toBlocks = async (result: RecognizedPage): Promise<Block[]> => {
     const blocks: Block[] = [];
     for (const block of result.blocks) {
-      if (block.kind === 'image') blocks.push({ kind: 'image', assetId: await saveAsset(block.blob, 'illustration', book.id), alt: block.alt });
+      if (block.kind === 'image') blocks.push({ kind: 'image', assetId: await saveAsset(block.blob, 'illustration', book.id), alt: block.alt, ...(block.layout && { layout: block.layout }) });
       else blocks.push(block);
     }
     return blocks;

@@ -104,7 +104,7 @@ dialog[open] { animation: sheet-in 200ms ease-out; }
 .flow p.footnote + p.footnote { margin-top: -0.4em; padding-top: 0; border-top: 0; }
 .flow.ragged { hyphens: manual; -webkit-hyphens: manual; }
 .flow p.item { position: relative; text-indent: 0; margin: 0.3em 0; padding-left: 1.25em; }
-.flow p.item::before { content: '•'; position: absolute; left: 0.25em; }
+.flow p.item::before { content: attr(data-marker); position: absolute; left: 0.25em; }
 .flow p.item + p:not(.item) { margin-top: 0.5em; text-indent: 0; }
 .flow p.caption { text-indent: 0; text-align: center; font-size: 0.85em; font-style: italic; line-height: 1.4; margin: -0.4em 0 1.2em; }
 .flow p.caption + p { text-indent: 0; }
@@ -114,6 +114,26 @@ dialog[open] { animation: sheet-in 200ms ease-out; }
   font-size: 1.35em; line-height: 1.25; font-weight: 600; text-align: left; hyphens: manual; -webkit-hyphens: manual;
   margin: 1.4em 0 0.8em; break-after: avoid; break-inside: avoid;
 }
+/* Aufbau wie im gedruckten Buch. Die Abstände stehen am Element. */
+.flow p, .flow h2 { white-space: pre-line; }
+.flow p.laid { margin-bottom: 0; }
+.flow p.item.laid { padding-left: 1.35em; }
+.flow p.item.laid::before { left: 0; white-space: nowrap; }
+.flow p.item.laid:not([data-marker='•']) { padding-left: 1.9em; }
+.flow p.caption.laid { text-align: left; font-style: normal; margin-top: 0.4em !important; }
+.flow p.caption + p.laid, .flow figure + p.laid { margin-top: 1lh; }
+.flow h2.laid { font-weight: 400; margin-bottom: 0.35em; }
+.flow h2.level-1 { font-size: 1.7em; }
+.flow h2.level-2 { font-size: 1.35em; }
+.flow h2.level-3 { font-size: 1.12em; }
+.flow h2.laid + h2.laid { margin-top: 0.3em !important; }
+.flow .box { border: 1px solid var(--soft); margin: 1lh 0; padding: 0.45em 0.8em 0.6em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.flow .box + p { margin-top: 1lh; }
+.flow .ruled { position: relative; }
+.flow .ruled:not(.box *) { margin-top: 2lh !important; }
+.flow .ruled:not(.box *)::after { content: ''; position: absolute; top: -1lh; left: 30%; width: 40%; border-top: 1px solid var(--soft); }
+.flow .box .ruled { margin-top: 0.9em !important; }
+.flow .box .ruled::after { content: ''; position: absolute; top: -0.45em; left: -0.8em; right: -0.8em; border-top: 1px solid var(--soft); }
 .flow figure { margin: 1em 0; break-inside: avoid; text-align: center; }
 .flow figure img { max-width: 100%; max-height: min(62vh, 560px); margin: 0 auto; border-radius: 4px; }
 .reader[data-reader-theme='night'] .flow figure img { filter: brightness(0.85); }

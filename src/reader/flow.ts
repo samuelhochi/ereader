@@ -1,6 +1,7 @@
 import { continuesAcrossPages } from '../capture/reflow';
 import { sameTitle } from '../capture/structure';
-import type { FontId, Page, TextKind, TextStyle } from '../domain/types';
+import type { CSSProperties } from 'react';
+import type { FontId, Layout, Page, TextKind, TextStyle } from '../domain/types';
 
 export const FONTS: Record<FontId, { name: string; stack: string }> = {
   iowan: { name: 'Iowan', stack: "'Iowan Old Style', 'Palatino Linotype', serif" },
@@ -27,10 +28,10 @@ export interface Segment {
 }
 
 export type FlowItem =
-  | { kind: TextKind; key: string; segments: Segment[] }
+  | { kind: TextKind; key: string; segments: Segment[]; layout?: Layout }
   /** Seitentitel des gedruckten Buchs. Er erscheint nur einmal, am Anfang des Kapitels. */
   | { kind: 'chapter'; key: string; pageId: string; title: string }
-  | { kind: 'image'; key: string; pageId: string; assetId: string; alt: string; startsPage: boolean };
+  | { kind: 'image'; key: string; pageId: string; assetId: string; alt: string; startsPage: boolean; layout?: Layout };
 
 const consecutive = (a: Page, b: Page) =>
   a.sortKey !== null && b.sortKey !== null && b.sortKey - a.sortKey === 1;
@@ -47,6 +48,34 @@ const flowsOver = (previous: Page | undefined, page: Page): boolean => {
   return end !== null && first?.kind === 'paragraph' && continuesAcrossPages(end, first.text);
 };
 
+/** Setzt den gemerkten Aufbau in Masse um, die mit Schrift und Bildschirm mitwachsen. */
+export function layoutStyle(layout: Layout, kind: FlowItem['kind'], verse = false): CSSProperties {
+  const space = layout.space ?? 0;
+  const side = layout.inset && kind !== 'item' ? `${Math.min(3, layout.inset) * 0.7}em` : undefined;
+  return {
+    marginTop: space ? `${space}lh` : kind === 'heading' ? undefined : 0,
+    ...(kind === 'heading' ? { textAlign: layout.align ?? 'left' } : layout.align && { textAlign: layout.align }),
+    ...(kind === 'image' ? { marginBottom: 0 } : {}),
+    ...(kind === 'paragraph' && { textIndent: layout.indent ? '1.4em' : 0 }),
+    ...(kind === 'item' && layout.inset && { marginLeft: `${layout.inset * 0.8}em` }),
+    ...(side && { marginLeft: side, marginRight: verse ? 0 : `${Math.min(3, layout.inset!) * 0.35}em` }),
+    ...(layout.small && { fontSize: '0.9em' }),
+  };
+}
+
+/** Fasst aufeinanderfolgende Teile eines Kastens zusammen. */
+export function groupBoxes(items: FlowItem[]): Array<{ key: string; boxed: boolean; items: FlowItem[] }> {
+  const groups: Array<{ key: string; boxed: boolean; items: FlowItem[]; id: string | null }> = [];
+  for (const item of items) {
+    const box = 'layout' in item ? item.layout?.box : undefined;
+    const id = box === undefined ? null : `${item.key.slice(0, item.key.lastIndexOf(':'))}:${box}`;
+    const last = groups[groups.length - 1];
+    if (last && id !== null && last.id === id) last.items.push(item);
+    else groups.push({ key: item.key, boxed: id !== null, items: [item], id });
+  }
+  return groups.map(({ id: _, ...group }) => group);
+}
+
 /** Fügt Seiten zu fortlaufendem Text zusammen, auch über Seitenwechsel hinweg. */
 export function buildFlow(pages: Page[], chapters: ReadonlyMap<string, string> = new Map()): FlowItem[] {
   const items: FlowItem[] = [];
@@ -58,7 +87,7 @@ export function buildFlow(pages: Page[], chapters: ReadonlyMap<string, string> =
       const startsPage = blockIndex === 0 && !chapter;
       const key = `${page.id}:${blockIndex}`;
       if (block.kind === 'image') {
-        items.push({ kind: 'image', key, pageId: page.id, assetId: block.assetId, alt: block.alt, startsPage });
+        items.push({ kind: 'image', key, pageId: page.id, assetId: block.assetId, alt: block.alt, startsPage, layout: block.layout });
         return;
       }
       const previousPage = pages[pageIndex - 1];
@@ -73,7 +102,7 @@ export function buildFlow(pages: Page[], chapters: ReadonlyMap<string, string> =
         last.segments.push({ pageId: page.id, blockIndex, text: block.text, styles: block.styles, joiner: hyphen ? '' : ' ', startsPage });
         return;
       }
-      items.push({ kind: block.kind, key, segments: [{ pageId: page.id, blockIndex, text: block.text, styles: block.styles, joiner: '', startsPage }] });
+      items.push({ kind: block.kind, key, layout: block.layout, segments: [{ pageId: page.id, blockIndex, text: block.text, styles: block.styles, joiner: '', startsPage }] });
     });
   });
   return items;
@@ -133,14 +162,14 @@ export function visibleChapters(pages: Page[], chapters: Map<string, string>): M
   }));
 }
 
-export interface TocEntry { pageId: string; title: string; label: string | null; chapter: boolean }
+export interface TocEntry { pageId: string; title: string; label: string | null; chapter: boolean; level: number }
 /** Kapitel aus den Seitentiteln und die Überschriften im Text. */
 export function buildToc(pages: Page[], chapters: Map<string, string> = findChapters(pages)): TocEntry[] {
   return pages.flatMap((p) => {
     const chapter = chapters.get(p.id);
     return [
-      ...(chapter ? [{ pageId: p.id, title: chapter, label: p.label, chapter: true }] : []),
-      ...p.blocks.flatMap((b) => (b.kind === 'heading' ? [{ pageId: p.id, title: b.text, label: p.label, chapter: false }] : [])),
+      ...(chapter ? [{ pageId: p.id, title: chapter, label: p.label, chapter: true, level: 1 }] : []),
+      ...p.blocks.flatMap((b) => (b.kind === 'heading' ? [{ pageId: p.id, title: b.text.replace(/\n/g, ' '), label: p.label, chapter: false, level: b.layout?.level ?? 2 }] : [])),
     ];
   });
 }

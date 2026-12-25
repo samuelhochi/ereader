@@ -122,7 +122,7 @@ export function ContentsSheet({ pages, chapters, bookmarks, highlights, currentI
             {toc.length === 0 && <p className="text-muted">Keine Überschriften erkannt.</p>}
             {toc.map((t, i) => (
               <button key={i} type="button" onClick={() => onJump(t.pageId)} className={`${item} ${t.pageId === currentId ? 'font-semibold text-accent' : ''}`}>
-                <span className="flex-1">{t.title}</span><span className="text-sm text-muted">{t.label}</span>
+                <span className={`flex-1 ${t.level === 3 ? 'pl-5' : t.level === 2 ? 'pl-2.5' : ''}`}>{t.title}</span><span className="text-sm text-muted">{t.label}</span>
               </button>
             ))}
           </>

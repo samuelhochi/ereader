@@ -176,7 +176,7 @@ const HELP = (
       <li>Etwa 25 bis 35 cm Abstand halten, auf den Text tippen, damit er scharf wird, und kurz ruhig bleiben. Helles Licht hilft am meisten.</li>
       <li>Unscharfe Fotos weist die App sofort zurück. Gewölbte Seiten glättet sie selbst.</li>
       <li>Seitentitel, Seitenzahl und Fussnoten trennt die App vom Lesetext. Der Seitentitel erscheint nur einmal, als Überschrift am Anfang des Kapitels.</li>
-      <li>Fettschrift, Kursivschrift, Aufzählungen, Zwischentitel und Bildlegenden werden übernommen. Stimmt etwas nicht, lässt es sich auf der Seite ändern.</li>
+      <li>Der Aufbau des Buchs bleibt erhalten: Titel und Untertitel, Einzüge, Abstände, Zitate, Listen, Kästen, fett und kursiv. Stimmt etwas nicht, lässt es sich auf der Seite unter «Aufbau» ändern.</li>
       <li>Nach einer Verbesserung der App kannst du im Buchmenü «Alle Seiten nochmals lesen» wählen. Neue Fotos sind dafür nicht nötig.</li>
       <li>Die Seitenzahl muss im Bild sein. Die Reihenfolge ist egal, die App ordnet nach der Seitenzahl.</li>
       <li>Fehlt eine Seitenzahl zwischen zwei erkannten Seiten, ergänzt die App sie. Unsichere Seiten erscheinen beim Buch unter «prüfen».</li>
