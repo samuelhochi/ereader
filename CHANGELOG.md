@@ -1,5 +1,9 @@
 # Änderungen
 
+## 1.3.1 – 25.12.2026
+
+- Ein Foto ohne Text wird nicht mehr wegen eines einzelnen Zeichens als Seite übernommen
+
 ## 1.3.0 – 25.12.2026
 
 Der Text ist aufgebaut wie im gedruckten Buch und passt sich weiterhin an Schrift und Bildschirm an.

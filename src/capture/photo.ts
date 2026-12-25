@@ -329,7 +329,8 @@ async function recognizeOne(input: Canvas, language: BookLanguage, hints: Struct
   const { header, number, footnotes } = structure;
   const confidence = reliability(structure.body);
   // Ein paar unsichere Zeichen sind kein Text, sondern Muster in einem Bild.
-  const readable = confidence >= 62 || structure.body.reduce((s, l) => s + l.text.length, 0) >= 15;
+  const signs = structure.body.reduce((s, l) => s + (l.text.match(/[\p{L}\d]/gu)?.length ?? 0), 0);
+  const readable = signs >= 2 && (confidence >= 62 || structure.body.reduce((s, l) => s + l.text.length, 0) >= 15);
   const body = readable ? structure.body : [];
   if (!force && body.length > 0 && regions.length === 0 && confidence < 62) throw new BlurryPhotoError();
 
