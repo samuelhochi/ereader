@@ -1,0 +1,124 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import { ArrowDown, ArrowUp, Eye, Heading, ImagePlus, Plus, Text, Trash2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { resizePhoto } from '../../capture/photo';
+import { labelToSortKey } from '../../capture/pageNumber';
+import type { Block, Page } from '../../domain/types';
+import { db } from '../../db/db';
+import { loadPages, needsReview, saveAsset } from '../../db/library';
+import { trashRecords, updateRecord } from '../../db/repo';
+import { go, useFeedback, useSession } from '../app-state';
+import { AssetImage, Button, Empty, Field, IconButton, MenuButton, pickFiles, Screen, Sheet } from '../components';
+import { pageName } from './BookDetail';
+
+export function PageEditor({ id }: { id: string }) {
+  const page = useLiveQuery(async () => (await db.pages.get(id)) ?? null, [id]);
+  if (page === undefined) return null;
+  if (!page || page.deletedAt) return <Screen title="Seite" back={() => go('library')}><Empty title="Diese Seite gibt es nicht mehr" /></Screen>;
+  return <Editor key={`${page.id}:${page.version}`} page={page} />;
+}
+
+function Editor({ page }: { page: Page }) {
+  const { run, confirm } = useFeedback();
+  const { canEdit } = useSession();
+  const [label, setLabel] = useState(page.label ?? '');
+  const [blocks, setBlocks] = useState<Block[]>(page.blocks);
+  const [scan, setScan] = useState(false);
+  const dirty = label !== (page.label ?? '') || JSON.stringify(blocks) !== JSON.stringify(page.blocks);
+  const sortKey = label.trim() ? labelToSortKey(label) : null;
+  const invalid = label.trim() !== '' && sortKey === null;
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
+  const back = async () => {
+    if (!dirty || (await confirm({ title: 'Änderungen verwerfen?', text: 'Deine Korrekturen an dieser Seite sind noch nicht gespeichert.', action: 'Verwerfen', danger: true }))) go(`book/${page.bookId}`);
+  };
+  const setText = (i: number, text: string) => setBlocks((list) => list.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, text } : k === i && b.kind === 'image' ? { ...b, alt: text } : b)));
+  const move = (i: number, by: number) => setBlocks((list) => {
+    const next = [...list];
+    const [item] = next.splice(i, 1);
+    next.splice(i + by, 0, item!);
+    return next;
+  });
+
+  const save = () => run(async () => {
+    const cleaned = blocks.filter((b) => b.kind === 'image' || b.text.trim() !== '');
+    await updateRecord('pages', page.id, {
+      label: label.trim() || null, sortKey, blocks: cleaned, reviewed: true,
+      numberSource: label.trim() === (page.label ?? '') ? page.numberSource : label.trim() ? 'manual' : 'missing',
+    }, { undo: 'Seite bearbeitet' });
+    const next = (await loadPages(page.bookId)).find((p) => p.id !== page.id && needsReview(p));
+    go(next && !page.reviewed ? `page/${next.id}` : `book/${page.bookId}`);
+  }, 'Seite gespeichert');
+
+  const addImage = () => run(async () => {
+    const [file] = await pickFiles('image/*');
+    if (!file) return;
+    const assetId = await saveAsset(await resizePhoto(file, 1600), 'illustration', page.bookId);
+    setBlocks((b) => [...b, { kind: 'image', assetId, alt: 'Abbildung aus dem Buch' }]);
+  });
+
+  return (
+    <Screen title={pageName(page)} back={() => void back()} actions={
+      <>
+        {page.scanAssetId && <IconButton icon={Eye} label="Originalfoto ansehen" onClick={() => setScan(true)} />}
+        {canEdit && <MenuButton label="Seitenmenü" items={[{
+          label: 'In den Papierkorb', icon: Trash2, danger: true,
+          onSelect: () => void run(() => trashRecords('pages', [page.id], { undo: 'Seite gelöscht' }), 'Seite in den Papierkorb gelegt', { undoable: true }).then((ok) => ok && go(`book/${page.bookId}`)),
+        }]} />}
+      </>
+    }>
+      {!page.reviewed && (
+        <p className="mb-4 rounded-xl bg-accent-soft p-3 text-sm">
+          {page.numberSource === 'missing' ? 'Die Seitenzahl wurde nicht erkannt. Bitte ergänze sie.'
+            : page.numberSource === 'inferred' ? 'Die Seitenzahl wurde aus den Nachbarseiten ergänzt. Bitte kurz prüfen.'
+              : `Bitte kurz prüfen. Sicherheit der Texterkennung: ${page.confidence} %.`}
+        </p>
+      )}
+      <Field label="Seitenzahl" hint={invalid ? undefined : 'Arabisch (45) oder römisch (xii). Bestimmt die Position im Buch.'}>
+        <input className="field max-w-40" value={label} aria-invalid={invalid} maxLength={12} onChange={(e) => setLabel(e.target.value)} />
+        {invalid && <span role="alert" className="mt-1 block text-sm text-danger">Bitte gib eine Zahl von 1 bis 9999 oder eine römische Zahl ein.</span>}
+      </Field>
+
+      {blocks.map((block, i) => (
+        <div key={i} className="mb-4 rounded-xl border border-line p-3">
+          <div className="mb-1 flex items-center text-muted">
+            <span className="mr-auto text-sm">{block.kind === 'image' ? 'Abbildung' : block.kind === 'heading' ? 'Überschrift' : 'Absatz'}</span>
+            {block.kind !== 'image' && (
+              <IconButton size={18} icon={block.kind === 'heading' ? Text : Heading} label={block.kind === 'heading' ? 'In Absatz umwandeln' : 'In Überschrift umwandeln'}
+                onClick={() => setBlocks((l) => l.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, kind: b.kind === 'heading' ? 'paragraph' : 'heading' } : b)))} />
+            )}
+            <IconButton size={18} icon={ArrowUp} label="Nach oben" disabled={i === 0} onClick={() => move(i, -1)} />
+            <IconButton size={18} icon={ArrowDown} label="Nach unten" disabled={i === blocks.length - 1} onClick={() => move(i, 1)} />
+            <IconButton size={18} icon={Trash2} label="Entfernen" onClick={() => setBlocks((l) => l.filter((_, k) => k !== i))} />
+          </div>
+          {block.kind === 'image' ? (
+            <>
+              <AssetImage id={block.assetId} alt={block.alt} className="mx-auto mb-2 max-h-72 rounded" />
+              <input className="field" aria-label="Bildbeschreibung" value={block.alt} onChange={(e) => setText(i, e.target.value)} />
+            </>
+          ) : (
+            <textarea className="field field-sizing-content leading-relaxed" lang="de" aria-label={block.kind === 'heading' ? 'Überschrift' : 'Absatz'} rows={2} value={block.text} onChange={(e) => setText(i, e.target.value)} />
+          )}
+        </div>
+      ))}
+      {canEdit && (
+        <>
+          <div className="mb-6 flex flex-wrap gap-2">
+            <Button icon={Plus} onClick={() => setBlocks((b) => [...b, { kind: 'paragraph', text: '' }])}>Absatz</Button>
+            <Button icon={ImagePlus} onClick={() => void addImage()}>Abbildung</Button>
+          </div>
+          <Button variant="primary" className="w-full" disabled={invalid || (!dirty && page.reviewed)} onClick={() => void save()}>{page.reviewed ? 'Speichern' : 'Stimmt so, weiter'}</Button>
+        </>
+      )}
+      {scan && page.scanAssetId && (
+        <Sheet title="Originalfoto" wide onClose={() => setScan(false)}><AssetImage id={page.scanAssetId} alt="Originalfoto der Buchseite" className="w-full rounded" /></Sheet>
+      )}
+    </Screen>
+  );
+}

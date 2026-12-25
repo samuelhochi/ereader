@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env*
+.claude/settings.local.json
+# Persönliche Sicherungen und Fotos gehören nie ins Repository
+eReader-*.zip
+private/
+# Erzeugte Dateien
+e2e/output/
+public/ocr/
