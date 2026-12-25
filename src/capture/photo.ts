@@ -1,17 +1,20 @@
-import type { BookLanguage, Capture } from '../domain/types';
+import type { BookLanguage, Capture, TextKind, TextStyle } from '../domain/types';
 import { recognizeLines, recognizeStrip } from './ocr';
 import type { OcrLine } from './ocrTypes';
+import { findPictures, findSurroundings, whitenBoxes, whitenSurroundings } from './paper';
 import type { PageNumberResult } from './pageNumber';
 import { dropOutside, findUnread, mergePasses, outerRows, replaceNumber } from './passes';
 import {
   denoise, dropNoise, estimateSkew, findColumns, findGutter, findIllustrations, findPageBounds, normalizeLight,
   shrink, toGray, toneMap, type Box, type Gray,
 } from './pixels';
+import { markBullets, markStyles, trimMargin } from './lettering';
 import { reflow, tidyText } from './reflow';
 import {
   measureBend, measureBlur, measurePitch, resampleColor, resampleGray, sharpen, textOnly, type Mapping,
 } from './straighten';
 import { analyzeStructure, type StructureHints } from './structure';
+import { readStyles } from './styles';
 
 /** Längste Kante eines Fotos. Mehr braucht die Texterkennung nicht, und Safari begrenzt den Speicher. */
 const MAX_EDGE = 3600;
@@ -32,7 +35,7 @@ export class BlurryPhotoError extends Error {
 type Canvas = HTMLCanvasElement;
 
 export type RecognizedBlock =
-  | { kind: 'heading' | 'paragraph' | 'footnote'; text: string }
+  | { kind: TextKind; text: string; styles?: TextStyle[] }
   | { kind: 'image'; blob: Blob; alt: string };
 
 export interface RecognizedPage {
@@ -131,6 +134,17 @@ async function cutStrip(source: Canvas, box: Box, zoom: number): Promise<Blob> {
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const overviewFactor = (width: number) => Math.max(1, Math.round(width / OVERVIEW));
 
+/** Verkleinerte Seite, auf der nur noch Textzeilen zu sehen sind, ohne Tisch und Abbildungen. */
+function textOverview(page: Canvas, factor: number): { small: Gray; paper: number; pictures: Box[] } {
+  const { width, height } = page;
+  const rgba = page.getContext('2d')!.getImageData(0, 0, width, height).data;
+  const raw = shrink(toGray(rgba, width, height), factor);
+  const around = findSurroundings(rgba, width, height);
+  const light = whitenSurroundings(normalizeLight(raw), around, factor);
+  const pictures = findPictures(whitenSurroundings(toneMap(raw), around, factor));
+  return { pictures, small: textOnly(whitenBoxes(light, pictures, raw.height / 150)), paper: [...raw.data].sort((a, b) => a - b)[Math.floor(raw.data.length * 0.6)]! };
+}
+
 /** Schneidet die Buchseite aus, richtet sie grob gerade und trennt Doppelseiten und Nachbarseiten ab. */
 function preparePages(photo: Canvas, layout: Capture['layout']): Canvas[] {
   const boundsFactor = Math.max(1, Math.floor(photo.width / 500));
@@ -141,18 +155,23 @@ function preparePages(photo: Canvas, layout: Capture['layout']): Canvas[] {
     release(photo);
   }
   const factor = overviewFactor(page.width);
-  const raw = shrink(readGray(page), factor);
-  let small = textOnly(normalizeLight(raw));
+  let { small, paper, pictures } = textOverview(page, factor);
   const angle = estimateSkew(small);
   if (Math.abs(angle) >= 0.3) {
-    const straight = rotate(page, -angle, [...raw.data].sort((a, b) => a - b)[Math.floor(raw.data.length * 0.6)]!);
+    const straight = rotate(page, -angle, paper);
     release(page);
     page = straight;
-    small = textOnly(normalizeLight(shrink(readGray(page), factor)));
+    ({ small, paper, pictures } = textOverview(page, factor));
   }
 
   const pitch = measurePitch(small);
   const columns = pitch ? findColumns(small, pitch.value) : [];
+  // Eine Abbildung kann über den Text hinausragen und gehört trotzdem zu dessen Spalte.
+  for (const c of columns) for (const p of pictures) {
+    if (Math.min(c.x1, p.x1) - Math.max(c.x0, p.x0) < (p.x1 - p.x0) * 0.6) continue;
+    c.x0 = Math.min(c.x0, p.x0);
+    c.x1 = Math.max(c.x1, p.x1);
+  }
   const widest = Math.max(0, ...columns.map((c) => c.x1 - c.x0));
   // Zwei ähnlich breite Textspalten nebeneinander sind eine Doppelseite, ausser im Hochformat.
   const wide = columns.filter((c) => c.x1 - c.x0 > widest * 0.6);
@@ -190,9 +209,13 @@ async function recognizeOne(input: Canvas, language: BookLanguage, hints: Struct
   const gray = denoise(toGray(pixels.data, width, height));
   const factor = overviewFactor(width);
   const rough = shrink(gray, factor);
-  const angle = estimateSkew(textOnly(normalizeLight(rough)), 4);
+  const around = findSurroundings(pixels.data, width, height);
+  const light = whitenSurroundings(normalizeLight(rough), around, factor);
+  const pictures = findPictures(whitenSurroundings(toneMap(rough), around, factor));
+  const lettering = whitenBoxes(light, pictures, rough.height / 150);
+  const angle = estimateSkew(textOnly(lettering), 4);
   const upright: Mapping = { width: rough.width, height: rough.height, step: 1, angle, bend: null };
-  const overview = textOnly(resampleGray(normalizeLight(rough), upright));
+  const overview = textOnly(resampleGray(lettering, upright));
   await pause();
 
   // Zeilen über die Wölbung verfolgen und die Seite glätten.
@@ -202,7 +225,7 @@ async function recognizeOne(input: Canvas, language: BookLanguage, hints: Struct
   await pause();
   const scale = pitch ? Math.min(2.6, Math.max(0.5, PITCH / (pitch * factor))) : 1;
   const map: Mapping = { width: Math.round(width * scale), height: Math.round(height * scale), step: 1 / scale, angle, bend };
-  const clean = resampleGray(normalizeLight(gray), map);
+  const clean = resampleGray(whitenSurroundings(normalizeLight(gray), around), map);
   await pause();
   const blur = measureBlur(clean, PITCH);
   if (!force && pitch && blur !== null && blur > BLUR_LIMIT) throw new BlurryPhotoError();
@@ -248,7 +271,7 @@ async function recognizeOne(input: Canvas, language: BookLanguage, hints: Struct
   const doubtful = lines.filter((l) => l.confidence < 84).sort((a, b) => a.confidence - b.confidence).slice(0, 24);
   for (const line of doubtful) {
     const found = await reread(line, line.text.length < 6);
-    if (found.confidence > line.confidence && found.text.length >= line.text.length * 0.6) Object.assign(line, found);
+    if (found.confidence > line.confidence && found.text.length >= line.text.length * 0.6) Object.assign(line, found, { words: line.words?.length === found.text.trim().split(/\s+/).length ? line.words : undefined });
   }
   // Übergangene Stellen nachholen: ganze Zeilen und frei stehende Seitenzahlen.
   const scaled = <T extends Box>(b: T, by: number): T => ({ ...b, x0: b.x0 * by, y0: b.y0 * by, x1: b.x1 * by, y1: b.y1 * by });
@@ -272,6 +295,23 @@ async function recognizeOne(input: Canvas, language: BookLanguage, hints: Struct
   release(page);
   release(crisp);
   lines = dropOutside(dropNoise(lines, regions), PITCH);
+  // Schatten am Falz oder an der Seitenkante ragen aus dem Satzspiegel und berühren die Umgebung.
+  const wide = lines.filter((l) => l.text.length > 20);
+  if (wide.length >= 3) {
+    const [from, to] = [Math.min(...wide.map((l) => l.x0)), Math.max(...wide.map((l) => l.x1))];
+    const reach = around.tile * 2;
+    const atRim = (r: Box) => {
+      for (let y = r.y0 * map.step - reach; y <= r.y1 * map.step + reach; y += around.tile) for (let x = r.x0 * map.step - reach; x <= r.x1 * map.step + reach; x += around.tile) {
+        const [tx, ty] = [Math.floor(x / around.tile), Math.floor(y / around.tile)];
+        if (tx < 0 || ty < 0 || tx >= around.cols || ty >= around.rows || around.outside[ty * around.cols + tx]) return true;
+      }
+      return false;
+    };
+    regions = regions.filter((r) => Math.min(r.x1, to) - Math.max(r.x0, from) > (r.x1 - r.x0) * 0.6 || !atRim(r));
+  }
+  trimMargin(lines, PITCH);
+  markBullets(clean, lines, PITCH);
+  markStyles(clean, lines);
 
   const structure = analyzeStructure(lines, PITCH, hints);
   const { header, number, footnotes } = structure;
@@ -281,7 +321,12 @@ async function recognizeOne(input: Canvas, language: BookLanguage, hints: Struct
   const body = readable ? structure.body : [];
   if (!force && body.length > 0 && regions.length === 0 && confidence < 62) throw new BlurryPhotoError();
 
-  const placed: Array<{ y: number; block: RecognizedBlock }> = reflow(body).map(({ y, kind, text }) => ({ y, block: { kind, text: tidyText(text) } }));
+  const placed: Array<{ y: number; block: RecognizedBlock }> = reflow(body, regions).map(({ y, kind, text }) => {
+    const styled = readStyles(tidyText(text));
+    // Überschriften und Legenden haben im Lesemodus eine eigene Schrift.
+    const keep = styled.styles.length > 0 && (kind === 'paragraph' || kind === 'item');
+    return { y, block: { kind, text: styled.text, ...(keep && { styles: styled.styles }) } };
+  });
   for (const region of regions) {
     const cut = resampleColor(pixels, map, region);
     const { canvas, context } = makeCanvas(cut.width, cut.height);
@@ -306,9 +351,9 @@ async function recognizeOne(input: Canvas, language: BookLanguage, hints: Struct
 export async function isBlurry(blob: Blob): Promise<boolean | null> {
   const canvas = await loadCanvas(blob, 2600);
   const gray = denoise(readGray(canvas));
-  release(canvas);
   const factor = overviewFactor(gray.width);
-  const small = textOnly(normalizeLight(shrink(gray, factor)));
+  const { small } = textOverview(canvas, factor);
+  release(canvas);
   const angle = estimateSkew(small);
   const pitch = measurePitch(resampleGray(small, { width: small.width, height: small.height, step: 1, angle, bend: null }));
   if (!pitch || pitch.strength < TEXT_RHYTHM) return null;

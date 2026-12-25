@@ -30,9 +30,29 @@ export const HARD = [
   { name: 'doppelseite', lang: 'de', spread: [{ header: 'Das Haus des Uhrmachers', number: '52', place: 'header-left', text: [0, 1, 2, 3, 4] }, { header: 'Erster Teil', number: '53', place: 'header-right', text: [5, 4, 3, 2, 1] }], curve: 55, tilt: 0.8, blur: 1.6 },
   { name: 'kleines-foto', lang: 'de', header: 'Das Haus des Uhrmachers', number: '54', place: 'header-left', text: [4, 5, 0, 1, 2], curve: 30, tilt: -1, blur: 1, spine: 'right', scale: 0.62 },
   { name: 'englisch', lang: 'en', header: 'THE MAP ROOM', number: '113', place: 'header-right', text: [0, 1, 2, 3], notes: NOTES_EN, drawing: true, curve: 45, tilt: 1.2, blur: 1.8, spine: 'left', neighbour: true },
+  { name: 'auszeichnungen', lang: 'de', header: '3 Die Zunft der Uhrmacher', number: '71', place: 'bottom', rich: true, text: [], picture: true, curve: 48, tilt: 1.6, blur: 1.6, spine: 'left', pattern: true },
+];
+
+/** Fett, kursiv, Aufzählung, Zwischentitel, Kasten und Bildlegende auf einer Seite. */
+export const RICH = [
+  ['p', 'stadt bis heute zu sehen. Die Uhrmacher schlossen sich früh zusammen und gaben sich eigene Regeln, die <b>streng überwacht wurden</b> und für alle Meister galten.'],
+  ['li', 'Jeder Meister durfte zwei Lehrlinge halten'],
+  ['li', 'Die Werkstatt musste zur Strasse hin offen sein, damit die Kundschaft die Arbeit sehen und beurteilen konnte'],
+  ['li', 'Wer schlechte Ware verkaufte, zahlte eine Busse'],
+  ['p', 'Diese Regeln galten länger, als man denkt. Ein Schreiber nannte sie <i>eine Ordnung der kleinen Dinge</i> und legte sie im Archiv ab.'],
+  ['h3', 'Der Streit um die Turmuhr'],
+  ['p', 'Im Herbst kam es zum Streit. Der Rat wollte die Uhr am Turm erneuern, doch die Zunft verlangte einen höheren Lohn und stellte die Arbeit ein.'],
+  ['box', 'Bedingungen:', ['Höherer Lohn', 'freie Wahl der Werkzeuge']],
+  ['picture'],
+  ['caption', 'Blick auf die Berge hinter der Stadt'],
 ];
 
 const pageOf = (s, lang) => {
+  if (s.rich) {
+    const strip = (t) => t.replace(/<[^>]+>/g, '');
+    const of = (kind) => RICH.filter((r) => r[0] === kind).map((r) => strip(r[1]));
+    return { header: s.header, heading: of('h3')[0], number: s.number, body: [...of('p'), 'Bedingungen:'], items: [...of('li'), ...RICH.find((r) => r[0] === 'box')[2]], caption: of('caption')[0], bold: 'streng überwacht wurden', italic: 'eine Ordnung der kleinen Dinge', notes: [], images: 1 };
+  }
   const texts = lang === 'en' ? EN : DE;
   return { header: s.header ?? null, heading: s.heading ?? null, number: s.number, body: s.text.map((i) => texts[i]), notes: s.notes ?? [], images: s.picture || s.drawing ? 1 : 0 };
 };
@@ -46,7 +66,9 @@ function sheet(p, lang) {
   const n = `<span>${p.number}</span>`;
   const head = p.header ? `<header class="${p.place}">${p.place === 'header-left' ? n : ''}<i>${p.header}</i>${p.place === 'header-right' ? n : ''}</header>` : '';
   const paragraphs = p.text.map((i) => `<p>${texts[i]}</p>`);
-  if (p.picture) paragraphs.splice(1, 0, picture);
+  if (p.rich) paragraphs.push(...RICH.map(([kind, t, items]) => (kind === 'picture' ? picture.replace('width:86%', 'width:62%')
+    : kind === 'box' ? `<div class="box"><div>${t}</div><ul><i>${items.map((i) => `<li>${i}</li>`).join('')}</i></ul></div>` : `<${kind === 'caption' ? 'figcaption' : kind}>${t}</${kind === 'caption' ? 'figcaption' : kind}>`)));
+  else if (p.picture) paragraphs.splice(1, 0, picture);
   if (p.drawing) paragraphs.splice(2, 0, drawing);
   return `<section lang="${lang}">${head}${p.heading ? `<h2>${p.heading}</h2>` : ''}${paragraphs.join('')}
     ${p.notes ? `<aside>${p.notes.map((t) => `<div>${t}</div>`).join('')}</aside>` : ''}${p.place === 'bottom' ? `<footer>${p.number}</footer>` : ''}</section>`;
@@ -66,6 +88,7 @@ export async function renderHard(browser, folder) {
     await page.setContent(`<style>
       body{margin:0;display:flex;background:#f3eee3} section{width:${FLAT.width}px;height:${FLAT.height}px;padding:210px 170px 0;box-sizing:border-box;position:relative;font:37px/1.42 Georgia,serif;color:#24211e}
       p{margin:0;text-align:justify;text-indent:1.5em;hyphens:auto} h2{font-size:60px;margin:170px 0 70px;font-weight:600} h2+p{text-indent:0}
+      li{list-style:none;position:relative;padding-left:44px;text-align:justify;hyphens:auto} li::before{content:'';position:absolute;left:8px;top:21px;width:13px;height:13px;border-radius:9px;background:#24211e} ul{margin:12px 0;padding:0} h3{font:400 41px Georgia,serif;text-align:center;margin:74px 0 30px} h3+p{text-indent:0} figcaption{font-style:italic;font-size:34px;margin-top:-18px;text-align:center} .box{border:3px solid #333;margin:44px 0;padding:0 18px} .box div{border-bottom:3px solid #333;margin:0 -18px;padding:6px 18px}
       header{position:absolute;top:118px;left:170px;right:170px;display:flex;font-size:32px;justify-content:center} header.header-left span{position:absolute;left:0} header.header-right span{position:absolute;right:0}
       footer{position:absolute;bottom:90px;left:0;right:0;text-align:center;font-size:33px}
       aside{position:absolute;left:170px;right:170px;bottom:170px;font-size:28px;line-height:1.35} aside::before{content:'';display:block;width:240px;border-top:2px solid #333;margin-bottom:16px}
@@ -101,7 +124,12 @@ export async function renderHard(browser, folder) {
         const u = u0 + Math.sign(u0 - spineAt) * 0; const v = v0 + s.curve * bend * (0.6 + (0.8 * v0) / FLAT.height);
         const j = (y * W + x) * 4;
         let r, g, b;
-        if (u < 0 || v < 0 || u >= image.width - 1 || v >= image.height - 1) { const t = 70 + 14 * Math.sin(x / 37 + Math.sin(y / 90) * 3); [r, g, b] = [t * 1.15, t * 0.9, t * 0.7]; }
+        if (u < 0 || v < 0 || u >= image.width - 1 || v >= image.height - 1) { if (s.pattern) {
+            // Gemusterte helle Unterlage mit scharfen Kanten, die wie Buchstaben aussehen.
+            const [a, c] = [x % 74, (y + (Math.floor(x / 74) % 2) * 37) % 74];
+            const t = a < 5 || c < 5 ? 95 : a > c ? 205 : 160;
+            [r, g, b] = [t, t * 0.9, t * 0.42];
+          } else { const t = 70 + 14 * Math.sin(x / 37 + Math.sin(y / 90) * 3); [r, g, b] = [t * 1.15, t * 0.9, t * 0.7]; } }
         else {
           const [ui, vi] = [Math.floor(u), Math.floor(v)]; const [fu, fv] = [u - ui, v - vi];
           const at = (a, c, n) => src.data[((vi + c) * image.width + ui + a) * 4 + n];

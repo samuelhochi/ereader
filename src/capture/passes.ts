@@ -4,6 +4,21 @@ import type { OcrLine } from './ocrTypes';
 
 const score = (l: OcrLine) => (l.confidence - 40) * l.text.replace(/\s/g, '').length;
 
+/** Übernimmt einzelne Wörter, die im anderen Durchgang deutlich sicherer gelesen wurden. */
+function mixWords(line: OcrLine, other: OcrLine): OcrLine {
+  if (!line.words || line.words.length !== other.words?.length) return line;
+  let changed = false;
+  const words = line.words.map((w, i) => {
+    const o = other.words![i]!;
+    if (o.text === w.text || (o.confidence ?? 0) < (w.confidence ?? 0) + 10) return w;
+    changed = true;
+    return { ...w, text: o.text, confidence: o.confidence };
+  });
+  if (!changed) return line;
+  const gaps = line.text.match(/\s+/g) ?? [];
+  return { ...line, words, text: words.map((w, i) => w.text + (gaps[i] ?? '')).join('') };
+}
+
 /** Vereint zwei Lesedurchgänge. Bei jeder Zeile gilt die sicherere Lesung. */
 export function mergePasses(first: OcrLine[], second: OcrLine[]): OcrLine[] {
   const overlaps = (a: OcrLine, b: OcrLine) => {
@@ -21,10 +36,16 @@ export function mergePasses(first: OcrLine[], second: OcrLine[]): OcrLine[] {
     own.forEach((l) => done.add(l));
     others.forEach((o) => rest.delete(o));
     const total = (list: OcrLine[]) => list.reduce((s, l) => s + score(l), 0);
-    result.push(...(total(others) > total(own) ? others : own));
+    const better = total(others) > total(own) ? others : own;
+    result.push(...(own.length === 1 && others.length === 1 ? [mixWords(better[0]!, better === own ? others[0]! : own[0]!)] : better));
   }
   result.push(...[...rest].filter((l) => l.confidence >= 60));
-  return result.sort((a, b) => a.y0 - b.y0);
+  // Dieselbe Zeile kann in einem Durchgang zweimal vorkommen.
+  const kept: OcrLine[] = [];
+  for (const line of result.sort((a, b) => b.confidence - a.confidence)) {
+    if (!kept.some((k) => overlaps(k, line) && (k.text === line.text || Math.min(k.y1, line.y1) - Math.max(k.y0, line.y0) > (line.y1 - line.y0) * 0.8))) kept.push(line);
+  }
+  return kept.sort((a, b) => a.y0 - b.y0);
 }
 
 /**

@@ -292,14 +292,36 @@ export function findIllustrations(tone: Gray, pitch: number): Box[] {
     }
     return box;
   });
-  return mergeOverlapping(boxes, pitch * 0.8).filter((b) => {
+  // Kästen mit Text vorher aussortieren, sonst verschmelzen sie mit einem Bild daneben.
+  return mergeOverlapping(boxes.filter((b) => !isTextBox(tone, b, pitch)), pitch * 0.8).filter((b) => {
     const w = b.x1 - b.x0;
     const h = b.y1 - b.y0;
     if (w < pitch * 3.5 || h < pitch * 2.6) return false;
+    if (isTextBox(tone, b, pitch)) return false;
     if (h < pitch * 5) return true;
     const rhythm = measurePitch(tone, b);
     return !(rhythm && rhythm.strength > 0.35 && Math.abs(rhythm.value - pitch) < pitch * 0.2);
   }).sort((a, b) => a.y0 - b.y0);
+}
+
+/** Kasten mit Text darin, etwa «Merke». Er ist Text und keine Abbildung. */
+function isTextBox(tone: Gray, box: Box, pitch: number): boolean {
+  const dark = (x: number, y: number) => x >= 0 && y >= 0 && x < tone.width && y < tone.height && tone.data[y * tone.width + x]! < 215;
+  const reach = Math.ceil(pitch * 0.5);
+  // Oben und unten muss eine durchgehende Linie liegen, dazu links oder rechts.
+  const covered = (from: number, to: number, hit: (at: number, d: number) => boolean) => {
+    let n = 0;
+    for (let i = from; i < to; i++) for (let d = -2; d < reach; d++) if (hit(i, d)) { n++; break; }
+    return n / Math.max(1, to - from) > 0.85;
+  };
+  if (!covered(box.x0, box.x1, (x, d) => dark(x, box.y0 + d)) || !covered(box.x0, box.x1, (x, d) => dark(x, box.y1 - 1 - d))) return false;
+  if (!covered(box.y0, box.y1, (y, d) => dark(box.x0 + d, y)) && !covered(box.y0, box.y1, (y, d) => dark(box.x1 - 1 - d, y))) return false;
+  const width = box.x1 - box.x0;
+  const height = box.y1 - box.y0;
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (tone.data[(y + box.y0) * tone.width + x + box.x0]! < 175) mask[y * width + x] = 1;
+  if (mask.reduce((s, v) => s + v, 0) > mask.length * 0.25) return false;
+  return findComponents(mask, width, height).filter((c) => c.y1 - c.y0 > pitch * 0.2 && c.y1 - c.y0 < pitch * 1.3 && c.x1 - c.x0 < pitch * 10).length >= 6;
 }
 
 /** Bereiche mit Textspalten nebeneinander, von links nach rechts. `img` ist normalisiert und gerade. */

@@ -51,6 +51,9 @@ export function mergeRows(lines: OcrLine[], pitch: number): OcrLine[] {
       text: row.map((l) => l.text.trim()).join('  '),
       x0: row[0]!.x0, x1: Math.max(...row.map((l) => l.x1)),
       y0: longest.y0, y1: longest.y1, size: sizeOf(longest),
+      words: row.every((l) => l.words) ? row.flatMap((l) => l.words!) : undefined,
+      marked: row.some((l) => l.marked) ? row.map((l) => (l.marked ?? l.text).trim()).join('  ') : undefined,
+      bullet: row[0]!.bullet,
       confidence: row.reduce((s, l) => s + l.confidence * l.text.length, 0) / Math.max(1, size),
     };
   });
@@ -79,20 +82,29 @@ export function analyzeStructure(input: OcrLine[], pitch: number, hints: Structu
     rows = rows.filter((r) => r !== row);
   }
 
+  // Ein Seitentitel ist kurz, nicht grösser als der Text, endet ohne Satzzeichen und steht mit Abstand darüber.
+  const isTitle = (row: OcrLine, next: OcrLine) => {
+    const gap = (next.y0 - row.y0) / pitch;
+    const text = row.text.trim();
+    return row.bullet === undefined && sizeOf(row) <= bodySize * 1.15 && text.length <= 70 && row.x1 - row.x0 < textWidth * 0.85
+      && gap > 1.3 && gap < 3.6 && !/[.,;:!?…»”“"-]$/.test(text);
+  };
+  // Steht über einem deutlichen Seitentitel noch etwas Kurzes, ist es ein Rest vom Rand des Fotos.
+  if (!header && rows.length > 4 && !known(rows[0]!.text) && letters(rows[0]!.text).length <= 10
+    && (known(rows[1]!.text) || (isTitle(rows[1]!, rows[2]!) && letters(rows[1]!.text).length > 10 && (rows[0]!.confidence < 85 || sizeOf(rows[0]!) > bodySize * 1.3)))) rows = rows.slice(1);
+
   const first = rows[0];
   const second = rows[1];
   if (!header && first && second && rows.length > 3) {
-    const gap = (second.y0 - first.y0) / pitch;
     const text = first.text.trim();
-    const small = sizeOf(first) <= bodySize * 1.15;
-    const short = text.length <= 70 && first.x1 - first.x0 < textWidth * 0.85;
-    // Ein Seitentitel ist kurz, nicht grösser als der Text, endet ohne Satzzeichen und steht mit Abstand darüber.
-    if (known(text) || (small && short && gap > 1.3 && gap < 3.6 && !/[.,;:!?…»”“"-]$/.test(text))) {
+    if (known(text) || isTitle(first, second)) {
       header = withoutNumber(text) || null;
       rows = rows.slice(1);
     }
   }
 
+  // Eine freistehende 1 vor dem Titel wird leicht als I oder l gelesen.
+  header = header?.replace(/^[Il|!]\s+(?=\p{Lu})/u, '1 ') ?? null;
   return { header, number, ...splitFootnotes(rows, pitch, bodySize) };
 }
 
@@ -117,5 +129,5 @@ function splitFootnotes(rows: OcrLine[], pitch: number, bodySize: number): Pick<
     if (footnotes.length === 0 || NOTE_MARK.test(text)) footnotes.push(text);
     else footnotes.push(joinLines(footnotes.pop()!, text));
   }
-  return { body: rows.slice(0, start), footnotes };
+  return { body: rows.slice(0, start), footnotes: footnotes.filter((t) => letters(t).length >= 3) };
 }

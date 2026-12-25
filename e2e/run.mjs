@@ -29,8 +29,8 @@ try {
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const problems = [];
-  // Tesseract meldet leere Bildausschnitte als «Error in box…/pix…». Das ist kein Fehler der App.
-  page.on('console', (m) => m.type() === 'error' && !/^Error in (box|pix)\w+: /.test(m.text()) && problems.push(m.text()));
+  // Tesseract meldet leere oder winzige Bildausschnitte als Fehler und überspringt sie. Das ist kein Fehler der App.
+  page.on('console', (m) => m.type() === 'error' && !/^(Error in (box|pix)\w+: |Image too small to scale!!|Line cannot be recognized!!)/.test(m.text()) && problems.push(m.text()));
   page.on('pageerror', (e) => problems.push(String(e)));
   const external = [];
   page.on('request', (r) => { if (!/^(blob:|data:)/.test(r.url()) && !r.url().startsWith(new URL(url).origin)) external.push(r.url()); });
@@ -110,6 +110,11 @@ try {
   /* Lesen */
   await page.goto(`${url}#/read/${book.id}`);
   await page.locator('.flow p').first().waitFor();
+  await page.waitForTimeout(400);
+  check('Scrollansicht ist Standard, Blocksatz nicht', (await page.locator('.flow.ragged').count()) === 1 && (await page.locator('.flow').first().evaluate((el) => el.parentElement.scrollHeight > el.parentElement.clientHeight && getComputedStyle(el).textAlign === 'left')));
+  await page.getByRole('button', { name: /^Schrift, Helligkeit/ }).click();
+  await page.getByRole('switch', { name: 'Scrollansicht' }).click();
+  await page.mouse.click(200, 860);
   await page.waitForTimeout(400);
   await shot('06-lesen');
   const footer = () => page.locator('footer p').innerText();
@@ -257,6 +262,51 @@ try {
   await page.locator('.flow p.footnote').first().scrollIntoViewIfNeeded();
   await shot('27-fussnoten');
 
+  /* Aufzählung, Auszeichnungen, Bildlegende und Kapitel aus dem Seitentitel */
+  await page.goto(`${url}#/capture/${book.id}`);
+  await snap(shutter, `${out}/hard/auszeichnungen.jpg`);
+  await waitForOcr(9);
+  const rich = (await db('pages')).find((p) => p.label === '71');
+  const kinds = rich?.blocks.map((b) => b.kind).join(' ');
+  check('Aufzählung, Zwischentitel und Legende', kinds === 'paragraph item item item paragraph heading paragraph paragraph item item image caption', kinds);
+  await page.goto(`${url}#/read/${book.id}/${rich.id}`);
+  await page.locator('.flow h2.chapter', { hasText: 'Uhrmacher' }).waitFor();
+  await page.waitForTimeout(500);
+  await shot('29-aufzaehlung');
+  check('Fett und kursiv im Lesemodus', (await page.locator('.flow .font-bold', { hasText: 'streng überwacht wurden' }).count()) === 1 && (await page.locator('.flow .italic', { hasText: 'eine Ordnung der kleinen Dinge' }).count()) === 1);
+  await page.locator('.flow p.caption').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await shot('29-legende');
+  await page.getByRole('button', { name: /^Inhalt/ }).click();
+  await page.waitForTimeout(300);
+  await shot('29-inhalt');
+  await page.goto(`${url}#/page/${rich.id}`);
+  const field = page.getByRole('textbox', { name: 'Absatz' }).first();
+  await field.waitFor();
+  await field.evaluate((el) => { el.focus(); el.setSelectionRange(0, 5); });
+  await page.getByRole('button', { name: 'Auswahl kursiv' }).first().click();
+  await field.evaluate((el) => el.setSelectionRange(0, 0));
+  await page.keyboard.type('Alt');
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `${out}/29-korrigieren.png`, fullPage: true });
+  await page.getByRole('button', { name: /^(Speichern|Stimmt so, weiter)$/ }).click();
+  await page.waitForTimeout(500);
+  const edited = (await db('pages')).find((p) => p.label === '71').blocks[0];
+  const marked = (key) => edited.styles.filter((s) => s[key]).map((s) => edited.text.slice(s.start, s.end)).join('|');
+  check('Auszeichnung bleibt beim Korrigieren am Wort', edited.text.startsWith('Altstadt') && marked('italic') === 'Altstadt' && marked('bold') === 'streng überwacht wurden', JSON.stringify(edited.styles));
+  await page.goto(`${url}#/page/${rich.id}`);
+  await page.getByRole('button', { name: 'Seitenmenü' }).click();
+  await page.getByRole('menuitem', { name: 'Nochmals lesen' }).or(page.getByRole('button', { name: 'Nochmals lesen' })).first().click();
+  await page.getByRole('button', { name: 'Nochmals lesen' }).last().click();
+  for (let i = 0; i < 120 && ((await db('captures')).length || (await db('pages')).find((p) => p.label === '71').blocks[0].text.startsWith('Alt')); i++) await page.waitForTimeout(500);
+  const again = (await db('pages')).filter((p) => p.label === '71');
+  check('Seite aus dem Originalfoto nochmals gelesen', again.length === 1 && again[0].id === rich.id && again[0].blocks.map((b) => b.kind).join(' ') === kinds, again[0]?.blocks[0].text.slice(0, 30));
+  await page.goto(`${url}#/book/${book.id}`);
+  await page.getByRole('button', { name: 'Buchmenü' }).click();
+  const [bookPdf] = await Promise.all([page.waitForEvent('download'), page.getByText('Als PDF exportieren').click()]);
+  await bookPdf.saveAs(`${out}/buch.pdf`);
+  check('Buch als PDF', true);
+
   /* Serienaufnahme, im Test mit künstlichem Bild ohne Text */
   await page.goto(`${url}#/capture/${book.id}`);
   await page.getByRole('button', { name: 'Serie', exact: true }).click();
@@ -266,10 +316,10 @@ try {
   await shot('25-kamera');
   await page.getByRole('button', { name: 'Fertig' }).click();
   await page.getByText('kein Text gefunden').waitFor({ timeout: 40_000 });
-  check('Foto ohne Text wird nicht ungefragt als Bild abgelegt', (await db('pages')).length === 8);
+  check('Foto ohne Text wird nicht ungefragt als Bild abgelegt', (await db('pages')).length === 9);
   await shot('28-kein-text');
   await page.getByRole('button', { name: 'Trotzdem übernehmen' }).click();
-  await waitForOcr(9);
+  await waitForOcr(10);
   const shotPage = (await db('pages')).find((p) => p.label === null);
   check('Bildseite auf Wunsch übernommen', shotPage?.blocks[0]?.kind === 'image' && !shotPage.reviewed);
 
@@ -284,7 +334,7 @@ try {
   check('App startet offline', true);
   await page.goto(`${url}#/capture/${book.id}`);
   await upload('de-14');
-  check('Texterkennung offline', true, `${await waitForOcr(10)} s`);
+  check('Texterkennung offline', true, `${await waitForOcr(11)} s`);
   await page.goto(`${url}#/book/${book.id}`);
   await page.getByText('Doppelt erfasste Seiten').waitFor();
   await page.getByRole('button', { name: 'Behalten' }).first().click();

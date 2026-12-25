@@ -1,9 +1,11 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDown, ArrowUp, Eye, ImagePlus, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Bold, Eye, ImagePlus, Italic, Plus, ScanText, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { rereadPages } from '../../capture/queue';
+import { shiftStyles, splitByStyles, toggleStyle } from '../../capture/styles';
 import { resizePhoto } from '../../capture/photo';
 import { labelToSortKey } from '../../capture/pageNumber';
-import type { Block, Page } from '../../domain/types';
+import type { Block, Page, TextKind } from '../../domain/types';
 import { db } from '../../db/db';
 import { loadPages, needsReview, saveAsset } from '../../db/library';
 import { trashRecords, updateRecord } from '../../db/repo';
@@ -11,8 +13,7 @@ import { go, useFeedback, useSession } from '../app-state';
 import { AssetImage, Button, Empty, Field, IconButton, MenuButton, pickFiles, Screen, Sheet } from '../components';
 import { pageName } from './BookDetail';
 
-type TextKind = Exclude<Block['kind'], 'image'>;
-const KIND_LABEL: Record<TextKind, string> = { paragraph: 'Absatz', heading: 'Überschrift', footnote: 'Fussnote' };
+const KIND_LABEL: Record<TextKind, string> = { paragraph: 'Absatz', heading: 'Überschrift', item: 'Aufzählungspunkt', caption: 'Bildlegende', footnote: 'Fussnote' };
 
 export function PageEditor({ id }: { id: string }) {
   const page = useLiveQuery(async () => (await db.pages.get(id)) ?? null, [id]);
@@ -42,7 +43,16 @@ function Editor({ page }: { page: Page }) {
   const back = async () => {
     if (!dirty || (await confirm({ title: 'Änderungen verwerfen?', text: 'Deine Korrekturen an dieser Seite sind noch nicht gespeichert.', action: 'Verwerfen', danger: true }))) go(`book/${page.bookId}`);
   };
-  const setText = (i: number, text: string) => setBlocks((list) => list.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, text } : k === i && b.kind === 'image' ? { ...b, alt: text } : b)));
+  const setText = (i: number, text: string) => setBlocks((list) => list.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, text, ...(b.styles && { styles: shiftStyles(b.text, text, b.styles) }) } : k === i && b.kind === 'image' ? { ...b, alt: text } : b)));
+  const fields = useRef(new Map<number, HTMLTextAreaElement>());
+  const [hint, setHint] = useState(-1);
+  const toggle = (i: number, key: 'bold' | 'italic') => {
+    const field = fields.current.get(i);
+    if (!field) return;
+    const { selectionStart: from, selectionEnd: to } = field;
+    setHint(from === to ? i : -1);
+    if (from !== to) setBlocks((l) => l.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, styles: toggleStyle(b.styles, from, to, key) } : b)));
+  };
   const move = (i: number, by: number) => setBlocks((list) => {
     const next = [...list];
     const [item] = next.splice(i, 1);
@@ -51,7 +61,8 @@ function Editor({ page }: { page: Page }) {
   });
 
   const save = () => run(async () => {
-    const cleaned = blocks.filter((b) => b.kind === 'image' || b.text.trim() !== '');
+    const cleaned = blocks.filter((b) => b.kind === 'image' || b.text.trim() !== '')
+      .map((b) => { if (b.kind === 'image' || b.styles?.length) return b; const { styles: _, ...rest } = b; return rest; });
     await updateRecord('pages', page.id, {
       label: label.trim() || null, sortKey, header: header.trim() || null, blocks: cleaned, reviewed: true,
       numberSource: label.trim() === (page.label ?? '') ? page.numberSource : label.trim() ? 'manual' : 'missing',
@@ -60,6 +71,10 @@ function Editor({ page }: { page: Page }) {
     go(next && !page.reviewed ? `page/${next.id}` : `book/${page.bookId}`);
   }, 'Seite gespeichert');
 
+  const reread = async () => {
+    if (!(await confirm({ title: 'Seite nochmals lesen?', text: 'Die App liest das gespeicherte Originalfoto neu und ersetzt den Text dieser Seite.', action: 'Nochmals lesen' }))) return;
+    if (await run(() => rereadPages([page]), 'Seite wird nochmals gelesen')) go(`book/${page.bookId}`);
+  };
   const addImage = () => run(async () => {
     const [file] = await pickFiles('image/*');
     if (!file) return;
@@ -71,7 +86,7 @@ function Editor({ page }: { page: Page }) {
     <Screen title={pageName(page)} back={() => void back()} actions={
       <>
         {page.scanAssetId && <IconButton icon={Eye} label="Originalfoto ansehen" onClick={() => setScan(true)} />}
-        {canEdit && <MenuButton label="Seitenmenü" items={[{
+        {canEdit && <MenuButton label="Seitenmenü" items={[...(page.scanAssetId ? [{ label: 'Nochmals lesen', icon: ScanText, onSelect: () => void reread() }] : []), {
           label: 'In den Papierkorb', icon: Trash2, danger: true,
           onSelect: () => void run(() => trashRecords('pages', [page.id], { undo: 'Seite gelöscht' }), 'Seite in den Papierkorb gelegt', { undoable: true }).then((ok) => ok && go(`book/${page.bookId}`)),
         }]} />}
@@ -88,7 +103,7 @@ function Editor({ page }: { page: Page }) {
         <input className="field max-w-40" value={label} aria-invalid={invalid} maxLength={12} onChange={(e) => setLabel(e.target.value)} />
         {invalid && <span role="alert" className="mt-1 block text-sm text-danger">Bitte gib eine Zahl von 1 bis 9999 oder eine römische Zahl ein.</span>}
       </Field>
-      <Field label="Seitentitel" hint="Steht im Buch über dem Text und nennt oft das Kapitel. Erscheint im Inhalt, nicht im Lesetext.">
+      <Field label="Seitentitel" hint="Steht im Buch über dem Text und nennt oft das Kapitel. Erscheint nur einmal, als Überschrift am Anfang des Kapitels.">
         <input className="field" value={header} maxLength={120} onChange={(e) => setHeader(e.target.value)} />
       </Field>
 
@@ -101,6 +116,12 @@ function Editor({ page }: { page: Page }) {
                 {(Object.keys(KIND_LABEL) as TextKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
               </select>
             )}
+            {(block.kind === 'paragraph' || block.kind === 'item') && (
+              <>
+                <IconButton size={18} icon={Bold} label="Auswahl fett" onMouseDown={(e) => e.preventDefault()} onClick={() => toggle(i, 'bold')} />
+                <IconButton size={18} icon={Italic} label="Auswahl kursiv" onMouseDown={(e) => e.preventDefault()} onClick={() => toggle(i, 'italic')} />
+              </>
+            )}
             <IconButton size={18} icon={ArrowUp} label="Nach oben" disabled={i === 0} onClick={() => move(i, -1)} />
             <IconButton size={18} icon={ArrowDown} label="Nach unten" disabled={i === blocks.length - 1} onClick={() => move(i, 1)} />
             <IconButton size={18} icon={Trash2} label="Entfernen" onClick={() => setBlocks((l) => l.filter((_, k) => k !== i))} />
@@ -111,7 +132,13 @@ function Editor({ page }: { page: Page }) {
               <input className="field" aria-label="Bildbeschreibung" value={block.alt} onChange={(e) => setText(i, e.target.value)} />
             </>
           ) : (
-            <textarea className="field field-sizing-content leading-relaxed" lang="de" aria-label={KIND_LABEL[block.kind]} rows={2} value={block.text} onChange={(e) => setText(i, e.target.value)} />
+            <>
+            <textarea ref={(el) => { if (el) fields.current.set(i, el); else fields.current.delete(i); }} className="field field-sizing-content leading-relaxed" lang="de" aria-label={KIND_LABEL[block.kind]} rows={2} value={block.text} onChange={(e) => setText(i, e.target.value)} />
+            {hint === i && <p role="status" className="mt-1 text-sm text-muted">Markiere zuerst die Wörter im Text.</p>}
+            {!!block.styles?.length && (
+              <p className="mt-2 text-sm text-muted">So erscheint es: {splitByStyles(block.text, 0, block.styles).map((t, k) => <span key={k} className={`text-ink ${t.bold ? 'font-bold' : ''} ${t.italic ? 'italic' : ''}`}>{t.text}</span>)}</p>
+            )}
+            </>
           )}
         </div>
       ))}

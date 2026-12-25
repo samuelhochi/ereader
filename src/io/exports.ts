@@ -1,3 +1,6 @@
+import { splitByStyles } from '../capture/styles';
+import type { TextKind, TextStyle } from '../domain/types';
+import { findChapters, visibleChapters } from '../reader/flow';
 import { strFromU8 } from 'fflate';
 import { continuesAcrossPages, joinLines } from '../capture/reflow';
 import type { BookLanguage } from '../domain/types';
@@ -242,14 +245,25 @@ export async function exportBookPdf(bookId: string): Promise<void> {
   pdf.addPage();
   y = top;
 
-  const items: Array<{ kind: 'heading' | 'paragraph' | 'footnote'; text: string } | { kind: 'image'; assetId: string }> = [];
+  const items: Array<{ kind: TextKind; text: string; styles?: TextStyle[] } | { kind: 'image'; assetId: string }> = [];
+  const chapters = findChapters(pages, book);
+  const shown = visibleChapters(pages, chapters);
   for (const page of pages) {
+    const chapter = shown.get(page.id);
+    if (chapter) items.push({ kind: 'heading', text: chapter });
     page.blocks.forEach((b, i) => {
-      const last = items.findLast((item) => item.kind !== 'footnote');
-      if (i === 0 && b.kind === 'paragraph' && last?.kind === 'paragraph' && continuesAcrossPages(last.text, b.text)) last.text = joinLines(last.text, b.text);
+      const last = items.findLast((item) => item.kind !== 'footnote' && item.kind !== 'image' && item.kind !== 'caption');
+      if (i === 0 && !chapter && b.kind === 'paragraph' && (last?.kind === 'paragraph' || last?.kind === 'item') && continuesAcrossPages(last.text, b.text)) {
+        const joined = joinLines(last.text, b.text);
+        const offset = joined.length - b.text.length;
+        last.styles = [...(last.styles ?? []).map((s) => ({ ...s, end: Math.min(s.end, offset) })), ...(b.styles ?? []).map((s) => ({ ...s, start: s.start + offset, end: s.end + offset }))];
+        last.text = joined;
+      }
       else items.push({ ...b });
     });
   }
+  // jsPDF setzt Text ohne Unterschneidung, also muss auch ohne gemessen werden.
+  const widthOf = (text: string) => (pdf.getStringUnitWidth(text, { doKerning: false }) * pdf.getFontSize()) / pdf.internal.scaleFactor;
   for (const item of items) {
     if (item.kind === 'image') {
       const asset = await db.assets.get(item.assetId);
@@ -264,14 +278,33 @@ export async function exportBookPdf(bookId: string): Promise<void> {
       continue;
     }
     const heading = item.kind === 'heading';
-    pdf.setFont('times', heading ? 'bold' : 'normal').setFontSize(heading ? 16 : item.kind === 'footnote' ? 9 : 12);
+    const step = heading ? 7.5 : item.kind === 'footnote' ? 4.5 : item.kind === 'caption' ? 5 : 6;
+    const start = item.kind === 'item' ? left + 6 : left;
+    pdf.setFontSize(heading ? 16 : item.kind === 'footnote' ? 9 : item.kind === 'caption' ? 10 : 12);
     if (heading) y += 6;
-    for (const line of pdf.splitTextToSize(pdfText(item.text), right - left) as string[]) {
-      if (y > bottom) { pdf.addPage(); y = top; }
-      pdf.text(line, left, y);
-      y += heading ? 7.5 : item.kind === 'footnote' ? 4.5 : 6;
+    // Wort für Wort setzen, damit fett und kursiv innerhalb einer Zeile möglich sind.
+    let x = start;
+    if (item.kind === 'caption') {
+      pdf.setFont('times', 'italic');
+      x = Math.max(start, (left + right - widthOf(pdfText(item.text))) / 2);
     }
-    y += heading ? 3 : 2;
+    // Eine Überschrift soll nicht allein am Seitenende stehen.
+    if (y > (heading ? bottom - 20 : bottom)) { pdf.addPage(); y = top; }
+    if (item.kind === 'item') pdf.circle(left + 2.5, y - 1.3, 0.7, 'F');
+    for (const word of item.text.matchAll(/\S+/g)) {
+      const parts = splitByStyles(word[0], word.index, item.styles).map((p) => ({
+        text: pdfText(p.text), font: heading || (p.bold && !p.italic) ? 'bold' : p.bold ? 'bolditalic' : p.italic || item.kind === 'caption' ? 'italic' : 'normal',
+      }));
+      const widths = parts.map((p) => { pdf.setFont('times', p.font); return widthOf(p.text); });
+      if (x > start && x + widths.reduce((s, w) => s + w, 0) > right) {
+        x = start;
+        y += step;
+        if (y > bottom) { pdf.addPage(); y = top; }
+      }
+      parts.forEach((p, i) => { pdf.setFont('times', p.font).text(p.text, x, y); x += widths[i]!; });
+      x += widthOf(' ');
+    }
+    y += step + (heading ? 3 : 2);
   }
   await deliver(pdf.output('blob'), `${safeName(book.title)}.pdf`);
 }

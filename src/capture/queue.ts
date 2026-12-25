@@ -1,11 +1,11 @@
 import { inferMissingNumbers } from '../domain/ordering';
-import type { Block, Capture, NumberSource } from '../domain/types';
+import type { Block, Capture, NumberSource, Page } from '../domain/types';
 import { db, nowIso, uuid } from '../db/db';
 import { loadPages, saveAsset } from '../db/library';
 import { createRecord, updateRecord } from '../db/repo';
 import { getCurrentUserId } from '../db/session';
 import { releaseOcr } from './ocr';
-import { recognizePhoto, resizePhoto } from './photo';
+import { recognizePhoto, resizePhoto, type RecognizedPage } from './photo';
 
 /**
  * Fotos werden zuerst gespeichert und dann verarbeitet. Wird die App dazwischen geschlossen,
@@ -62,6 +62,26 @@ export async function processQueue(): Promise<void> {
   }
 }
 
+/** Liest bereits erfasste Seiten aus ihrem aufbewahrten Originalfoto nochmals. */
+export async function rereadPages(pages: Page[]): Promise<number> {
+  const userId = getCurrentUserId();
+  if (!userId) return 0;
+  const waiting = new Set((await db.captures.toArray()).map((c) => c.replacePageId));
+  let count = 0;
+  for (const page of pages) {
+    const scan = page.scanAssetId ? await db.assets.get(page.scanAssetId) : undefined;
+    if (!scan || waiting.has(page.id)) continue;
+    const part = Math.round((page.seq % 1) * 10);
+    await db.captures.add({
+      id: uuid(), bookId: page.bookId, userId, seriesId: uuid(), seq: Date.now() + count, layout: part > 0 ? 'double' : 'auto',
+      blob: scan.blob, status: 'queued', error: '', replacePageId: page.id, part, createdAt: nowIso(),
+    });
+    count++;
+  }
+  void processQueue();
+  return count;
+}
+
 export async function retryCapture(id: string, force = false): Promise<void> {
   await db.captures.update(id, { status: 'queued', error: '', force });
   void processQueue();
@@ -80,16 +100,33 @@ async function processCapture(capture: Capture): Promise<void> {
   const recognized = await recognizePhoto(capture.blob, capture.layout, book.language, {
     totalPages: book.totalPages, previous, headers,
   }, capture.force);
-  const scan = user?.settings.keepScans === false ? null : await resizePhoto(capture.blob, 1800, 0.7);
+  const toBlocks = async (result: RecognizedPage): Promise<Block[]> => {
+    const blocks: Block[] = [];
+    for (const block of result.blocks) {
+      if (block.kind === 'image') blocks.push({ kind: 'image', assetId: await saveAsset(block.blob, 'illustration', book.id), alt: block.alt });
+      else blocks.push(block);
+    }
+    return blocks;
+  };
+  if (capture.replacePageId) {
+    const page = await db.pages.get(capture.replacePageId);
+    if (!page || page.deletedAt) return;
+    const result = recognized[capture.part ?? 0];
+    const blocks = result ? await toBlocks(result) : [];
+    if (!result || blocks.length === 0) throw new Error(`Auf dem Originalfoto von ${page.label ? `Seite ${page.label}` : 'dieser Seite'} wurde kein Text gefunden. Der bisherige Text bleibt.`);
+    const found = page.numberSource === 'manual' || !result.number || result.number.certainty < 0.6 ? null : result.number;
+    await updateRecord('pages', page.id, {
+      blocks, header: result.header, confidence: result.confidence,
+      ...(found && { label: found.label, sortKey: found.sortKey, numberSource: 'detected' as const }),
+      reviewed: (found !== null || page.sortKey !== null) && result.confidence >= 85,
+    }, { note: 'Text nochmals erkannt' });
+    return;
+  }
+  const scan = user?.settings.keepScans === false ? null : await resizePhoto(capture.blob, 2600, 0.75);
   const scanAssetId = scan ? await saveAsset(scan, 'scan', book.id) : null;
 
   for (const [index, result] of recognized.entries()) {
-    const blocks: Block[] = [];
-    for (const block of result.blocks) {
-      if (block.kind === 'image') {
-        blocks.push({ kind: 'image', assetId: await saveAsset(block.blob, 'illustration', book.id), alt: block.alt });
-      } else blocks.push(block);
-    }
+    const blocks = await toBlocks(result);
     if (blocks.length === 0 && recognized.length > 1) continue;
     if (blocks.length === 0) throw new Error('Auf diesem Foto wurde kein Text gefunden. Bitte nochmals fotografieren. Ist es eine reine Bildseite, übernimm sie trotzdem.');
     const certain = result.number !== null && result.number.certainty >= 0.6;

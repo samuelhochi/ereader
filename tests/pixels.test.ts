@@ -5,6 +5,9 @@ const blank = (width: number, height: number, value = 255): Gray => ({ data: new
 function fill(img: Gray, x0: number, y0: number, x1: number, y1: number, value: number) {
   for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) img.data[y * img.width + x] = value;
 }
+import type { OcrLine } from '../src/capture/ocrTypes';
+import { markBullets, measureWord } from '../src/capture/lettering';
+import { findSurroundings, whitenSurroundings } from '../src/capture/paper';
 import { measureBend, measureBlur, measurePitch, resampleGray, sharpen } from '../src/capture/straighten';
 
 /** Zeichnet Zeilen aus kurzen Strichen, wahlweise geneigt. */
@@ -107,6 +110,41 @@ describe('Bildverarbeitung', () => {
     for (let i = 0; i < noisy.data.length; i++) noisy.data[i] = 120 + ((i * 7919) % 41) - 20;
     const range = (g: Gray) => { const inner = [...g.data.slice(2000, 38000)].sort((a, b) => a - b); return inner[34000]! - inner[2000]!; };
     expect(range(denoise(noisy))).toBeLessThan(range(noisy) * 0.7);
+  });
+  it('misst fette und kursive Wörter und findet Aufzählungspunkte', () => {
+    const word = (stem: number, slant: number) => {
+      const img = blank(300, 60);
+      for (let y = 14; y < 46; y++) for (let k = 0; k < 9; k++) {
+        const x = Math.round(60 + k * 18 - (y - 30) * Math.tan((slant * Math.PI) / 180));
+        fill(img, x, y, x + stem, y + 1, 10);
+      }
+      return img;
+    };
+    const box = { x0: 50, y0: 12, x1: 230, y1: 48 };
+    const usual = measureWord(word(4, 0), box)!;
+    expect(measureWord(word(7, 0), box)!.stroke).toBeGreaterThan(usual.stroke * 1.4);
+    expect(usual.slant).toBe(0);
+    expect(measureWord(word(4, 12), box)!.slant).toBeGreaterThanOrEqual(10);
+
+    const img = word(4, 0);
+    for (let y = -6; y <= 6; y++) for (let x = -6; x <= 6; x++) if (x * x + y * y <= 38) img.data[(31 + y) * 300 + 35 + x] = 10;
+    const line: OcrLine = { text: 'e Schule', x0: 29, x1: 220, y0: 12, y1: 48, confidence: 90, words: [{ text: 'e', x0: 29, x1: 42, y0: 24, y1: 38 }, { text: 'Schule', x0: 60, x1: 220, y0: 12, y1: 48 }] };
+    markBullets(img, [line], 58);
+    expect(line).toMatchObject({ text: 'Schule', bullet: 60, x0: 29 });
+  });
+  it('blendet eine gemusterte Unterlage aus, die Seite bleibt', () => {
+    const [w, h] = [600, 800];
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const inside = x > 90 && x < 520 && y > 60 + (x / 600) * 40 && y < 760;
+      const t = x % 24 < 3 || y % 24 < 3 ? 90 : 200;
+      rgba.set(inside ? [205 - y / 10, 200 - y / 10, 190 - y / 10, 255] : [t, t * 0.9, t * 0.4, 255], (y * w + x) * 4);
+    }
+    const around = findSurroundings(rgba, w, h);
+    const result = whitenSurroundings(blank(w, h, 0), around);
+    const at = (x: number, y: number) => result.data[y * w + x];
+    expect([at(20, 400), at(560, 400), at(500, 70), at(300, 20)]).toEqual([255, 255, 255, 255]);
+    expect([at(300, 400), at(120, 700), at(490, 300)]).toEqual([0, 0, 0]);
   });
   it('erkennt die angeschnittene Nachbarseite als eigene Spalte', () => {
     const img = blank(800, 500);

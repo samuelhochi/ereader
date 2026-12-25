@@ -1,5 +1,18 @@
 # Änderungen
 
+## 1.2.0 – 25.12.2026
+
+Verbessert anhand echter Buchfotos.
+
+- Fettschrift, Kursivschrift und Aufzählungspunkte werden erkannt und im Lesemodus gezeigt
+- Zwischentitel und Bildlegenden werden erkannt, Text in Kästen bleibt Text
+- Seitentitel stehen nicht mehr im Lesetext, sondern nur einmal als Überschrift am Kapitelanfang
+- Muster von Tisch und Unterlage werden nicht mehr als Text gelesen
+- Seiten mit grossen Bildern werden richtig geglättet und gelesen
+- Bereits erfasste Seiten lassen sich aus dem Originalfoto nochmals lesen, einzeln oder das ganze Buch
+- Fett und kursiv lassen sich beim Korrigieren setzen und stehen auch im PDF
+- Scrollansicht ist Standard, Blocksatz nicht mehr. Ohne Blocksatz werden Wörter nicht mehr getrennt.
+
 ## 1.1.0 – 25.12.2026
 
 Aufnahme und Texterkennung grundlegend überarbeitet.

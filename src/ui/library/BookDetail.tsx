@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { BookOpen, Camera, FileDown, History, Images, Pencil, Share2, Trash2, TriangleAlert } from 'lucide-react';
+import { BookOpen, Camera, FileDown, History, Images, Pencil, ScanText, Share2, Trash2, TriangleAlert } from 'lucide-react';
 import { useState, useSyncExternalStore, type DragEvent } from 'react';
-import { enqueue, queueState, retryCapture } from '../../capture/queue';
+import { enqueue, queueState, rereadPages, retryCapture } from '../../capture/queue';
 import { findGaps } from '../../domain/ordering';
 import type { Page } from '../../domain/types';
 import { db, uuid } from '../../db/db';
@@ -48,6 +48,11 @@ export function BookDetail({ id }: { id: string }) {
     if (files.length && !images.length) throw new Error('Bitte wähle Bilddateien.');
     if (images.length) await enqueue(book.id, uuid(), 'auto', images);
   });
+  const reread = async () => {
+    const ready = pages.filter((p) => p.scanAssetId);
+    if (!(await confirm({ title: 'Alle Seiten nochmals lesen?', text: `Die App liest ${plural(ready.length, 'Seite', 'Seiten')} aus den gespeicherten Originalfotos neu. Von Hand korrigierter Text wird dabei ersetzt.`, action: 'Nochmals lesen' }))) return;
+    void run(() => rereadPages(ready), 'Seiten werden nochmals gelesen');
+  };
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
@@ -60,6 +65,7 @@ export function BookDetail({ id }: { id: string }) {
       <Screen title={book.title} back={() => go('library')} actions={
         <MenuButton label="Buchmenü" items={[
           ...(canEdit ? [{ label: 'Bearbeiten', icon: Pencil, onSelect: () => setEditing(true) }] : []),
+          ...(canEdit && pages.some((p) => p.scanAssetId) ? [{ label: 'Alle Seiten nochmals lesen', icon: ScanText, onSelect: () => void reread() }] : []),
           { label: 'Änderungsverlauf', icon: History, onSelect: () => go(`history/${book.id}`) },
           { label: 'Als PDF exportieren', icon: FileDown, onSelect: () => void run(() => exportBookPdf(book.id)) },
           { label: 'Als ZIP weitergeben', icon: Share2, onSelect: () => void run(() => exportBooksZip([book.id])) },

@@ -175,14 +175,16 @@ const HELP = (
       <li>«Beste Qualität» öffnet die Kamera des iPhones und liefert die schärfsten Bilder. «Serie» geht schneller, ist aber weniger scharf.</li>
       <li>Etwa 25 bis 35 cm Abstand halten, auf den Text tippen, damit er scharf wird, und kurz ruhig bleiben. Helles Licht hilft am meisten.</li>
       <li>Unscharfe Fotos weist die App sofort zurück. Gewölbte Seiten glättet sie selbst.</li>
-      <li>Seitentitel, Seitenzahl und Fussnoten trennt die App vom Lesetext. Stimmt etwas nicht, lässt es sich auf der Seite ändern.</li>
+      <li>Seitentitel, Seitenzahl und Fussnoten trennt die App vom Lesetext. Der Seitentitel erscheint nur einmal, als Überschrift am Anfang des Kapitels.</li>
+      <li>Fettschrift, Kursivschrift, Aufzählungen, Zwischentitel und Bildlegenden werden übernommen. Stimmt etwas nicht, lässt es sich auf der Seite ändern.</li>
+      <li>Nach einer Verbesserung der App kannst du im Buchmenü «Alle Seiten nochmals lesen» wählen. Neue Fotos sind dafür nicht nötig.</li>
       <li>Die Seitenzahl muss im Bild sein. Die Reihenfolge ist egal, die App ordnet nach der Seitenzahl.</li>
       <li>Fehlt eine Seitenzahl zwischen zwei erkannten Seiten, ergänzt die App sie. Unsichere Seiten erscheinen beim Buch unter «prüfen».</li>
       <li>Während der Texterkennung muss die App geöffnet bleiben. Offene Fotos bleiben gespeichert.</li>
     </ul>
     <h2>Lesen</h2>
     <ul>
-      <li>Wischen oder am Rand tippen blättert, ein Tipp in die Mitte blendet die Leisten ein und aus.</li>
+      <li>Der Text läuft fortlaufend zum Scrollen, ein Tipp blendet die Leisten ein und aus. Wer lieber blättert, schaltet unter «A» die Scrollansicht aus.</li>
       <li>«A» öffnet Helligkeit, Schriftgrösse, zehn Schriften und Seitenfarben. Die Helligkeit dunkelt die Seite ab, die Bildschirmhelligkeit des iPhones bleibt gleich.</li>
       <li>Ein Wort gedrückt halten, um Text zu markieren. Ein Tipp auf die Markierung öffnet die Notiz.</li>
     </ul>

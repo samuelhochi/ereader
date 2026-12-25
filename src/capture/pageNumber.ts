@@ -114,8 +114,9 @@ function readLine(raw: string, separated: boolean): { label: string; certainty: 
 
   // Kolumnentitel mit Seitenzahl am Rand, zum Beispiel "46   Die Reise".
   if (!separated || text.length > 80) return null;
-  const leading = text.match(/^(\d{1,4})\s+(?=\D)/);
-  if (leading) return { label: String(Number(leading[1])), certainty: 0.75 };
+  // Ohne weiten Abstand kann es auch die Nummer des Kapitels sein: «2 Lange Winter».
+  const leading = text.match(/^(\d{1,4})(\s+)(?=\D)/);
+  if (leading) return { label: String(Number(leading[1])), certainty: leading[2]!.length > 1 || leading[1]!.length > 2 ? 0.75 : 0.55 };
   const trailing = text.match(/^(.*\D)\s+(\d{1,4})$/);
   if (trailing && !/\.\s*$/.test(raw) && (/\s{2}\d+$/.test(text) || !SECTION_WORD.test(trailing[1]!.trim()))) {
     return { label: String(Number(trailing[2])), certainty: 0.75 };

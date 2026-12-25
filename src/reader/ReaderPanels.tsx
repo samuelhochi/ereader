@@ -96,12 +96,12 @@ export function DisplayPanel({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function ContentsSheet({ pages, bookmarks, highlights, currentId, onJump, onClose }: {
-  pages: Page[]; bookmarks: Bookmark[]; highlights: Highlight[]; currentId: string; onJump: (id: string) => void; onClose: () => void;
+export function ContentsSheet({ pages, chapters, bookmarks, highlights, currentId, onJump, onClose }: {
+  pages: Page[]; chapters: Map<string, string>; bookmarks: Bookmark[]; highlights: Highlight[]; currentId: string; onJump: (id: string) => void; onClose: () => void;
 }) {
   const [tab, setTab] = useState<'toc' | 'bookmarks' | 'highlights'>('toc');
   const [number, setNumber] = useState('');
-  const toc = useMemo(() => buildToc(pages), [pages]);
+  const toc = useMemo(() => buildToc(pages, chapters), [pages, chapters]);
   const byId = useMemo(() => new Map(pages.map((p, i) => [p.id, { page: p, i }])), [pages]);
   const order = (a: { pageId: string }, b: { pageId: string }) => (byId.get(a.pageId)?.i ?? 0) - (byId.get(b.pageId)?.i ?? 0);
   const label = (id: string) => byId.get(id)?.page.label ?? '?';

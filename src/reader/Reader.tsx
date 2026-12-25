@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ALargeSmall, Bookmark as BookmarkIcon, List, Pause, Search, Volume2 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Book, Highlight, HighlightColor, Page, Progress } from '../domain/types';
 import { db } from '../db/db';
 import { loadPages, savePosition } from '../db/library';
@@ -8,7 +8,8 @@ import { createRecord, trashRecords, updateRecord } from '../db/repo';
 import { go, useFeedback, useSession } from '../ui/app-state';
 import { AssetImage, Button, Empty, IconButton, Screen } from '../ui/components';
 import { ContentsSheet, DisplayPanel, HighlightSheet, SearchSheet, SelectionBar } from './ReaderPanels';
-import { buildChunks, buildFlow, FONTS, splitByMarks, type FlowItem, type Segment } from './flow';
+import { splitByStyles } from '../capture/styles';
+import { buildChunks, buildFlow, findChapters, FONTS, splitByMarks, visibleChapters, type FlowItem, type Segment } from './flow';
 import { useReadingTime } from './useReadingTime';
 import { useSpeech } from './useSpeech';
 
@@ -413,7 +414,11 @@ function ReaderView({ book, pages, startPageId, progress }: { book: Book; pages:
 
   /* ---------- Darstellung ---------- */
 
-  const flows = useMemo(() => (scrolling ? chunks.map(buildFlow) : [buildFlow(chunks[safeChunk]!)]), [chunks, safeChunk, scrolling]);
+  const chapters = useMemo(() => findChapters(pages, { title: book.title, author: book.author }), [pages, book.title, book.author]);
+  const flows = useMemo(() => {
+    const shown = visibleChapters(pages, chapters);
+    return (scrolling ? chunks : [chunks[safeChunk]!]).map((c) => buildFlow(c, shown));
+  }, [chapters, chunks, pages, safeChunk, scrolling]);
   const textStyle = {
     fontFamily: FONTS[settings.fontId].stack, fontSize: settings.fontSize, lineHeight: settings.lineHeight,
     textAlign: settings.justify ? 'justify' : 'left',
@@ -439,7 +444,7 @@ function ReaderView({ book, pages, startPageId, progress }: { book: Book; pages:
       {scrolling ? (
         <div ref={scroller} onScroll={onScroll} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
           tabIndex={0} aria-label="Buchtext" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="flow mx-auto max-w-2xl px-6 pb-24" lang={book.language} style={textStyle}>
+          <div className={`flow mx-auto max-w-2xl px-6 pb-24 ${settings.justify ? '' : 'ragged'}`} lang={book.language} style={textStyle}>
             {flows.map((items, i) => <FlowView key={i} items={items} highlights={highlights} />)}
           </div>
         </div>
@@ -449,7 +454,7 @@ function ReaderView({ book, pages, startPageId, progress }: { book: Book; pages:
             onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
             onLoadCapture={() => setLayoutTick((t) => t + 1)}>
             {size.w > 0 && (
-              <div ref={inner} lang={book.language} className="flow h-full"
+              <div ref={inner} lang={book.language} className={`flow h-full ${settings.justify ? '' : 'ragged'}`}
                 style={{ ...textStyle, padding: `8px ${pad}px`, columnWidth: stride - pad * 2, columnGap: pad * 2, columnFill: 'auto', transform: `translateX(${-screen * size.w}px)` }}>
                 <FlowView items={flows[0]!} highlights={highlights} />
               </div>
@@ -473,7 +478,7 @@ function ReaderView({ book, pages, startPageId, progress }: { book: Book; pages:
       <div aria-hidden className="pointer-events-none fixed inset-0 z-20 bg-black" style={{ opacity: 1 - settings.brightness }} />
 
       {panel === 'display' && <DisplayPanel onClose={() => setPanel(null)} />}
-      {panel === 'contents' && <ContentsSheet pages={pages} bookmarks={bookmarks} highlights={highlights} currentId={page.id} onJump={jump} onClose={() => setPanel(null)} />}
+      {panel === 'contents' && <ContentsSheet pages={pages} chapters={chapters} bookmarks={bookmarks} highlights={highlights} currentId={page.id} onJump={jump} onClose={() => setPanel(null)} />}
       {panel === 'search' && <SearchSheet pages={pages} onJump={jump} onClose={() => setPanel(null)} />}
       {selected && <SelectionBar text={selected.text} onColor={addHighlight} onClose={() => { window.getSelection()?.removeAllRanges(); setSelected(null); }} />}
       {activeHighlight && <ActiveHighlight highlight={highlights.find((h) => h.id === activeHighlight)} onClose={() => setActiveHighlight(null)} />}
@@ -509,8 +514,9 @@ function FlowView({ items, highlights }: { items: FlowItem[]; highlights: Highli
         </figure>
       );
     }
+    if (item.kind === 'chapter') return <h2 key={item.key} className="chapter"><span data-page-start={item.pageId} />{item.title}</h2>;
     const content = item.segments.map((s) => <SegmentView key={`${s.pageId}:${s.blockIndex}`} segment={s} highlights={byBlock.get(`${s.pageId}:${s.blockIndex}`)} />);
-    if (item.kind === 'footnote') return <p key={item.key} className="footnote">{content}</p>;
+    if (item.kind === 'footnote' || item.kind === 'item' || item.kind === 'caption') return <p key={item.key} className={item.kind}>{content}</p>;
     return item.kind === 'heading' ? <h2 key={item.key}>{content}</h2> : <p key={item.key} className={i === 0 ? 'first' : undefined}>{content}</p>;
   });
 }
@@ -529,9 +535,12 @@ function SegmentView({ segment: s, highlights }: { segment: Segment; highlights:
       {s.joiner}
       {s.startsPage && <span data-page-start={s.pageId} />}
       <span data-segment={s.pageId} data-block={s.blockIndex}>
-        {splitByMarks(s.text, marks).map((part, i) => {
+        {splitByMarks(s.text, marks).map((part, i, all) => {
+          const offset = all.slice(0, i).reduce((n, p) => n + p.text.length, 0);
+          const text = splitByStyles(part.text, offset, s.styles).map((t, k) => (t.bold || t.italic
+            ? <span key={k} className={`${t.bold ? 'font-bold' : ''} ${t.italic ? 'italic' : ''}`}>{t.text}</span> : t.text));
           const h = part.id ? highlights?.find((x) => x.id === part.id) : undefined;
-          return h ? <mark key={i} data-highlight={h.id} data-color={h.color} title={h.note || undefined}>{part.text}</mark> : part.text;
+          return h ? <mark key={i} data-highlight={h.id} data-color={h.color} title={h.note || undefined}>{text}</mark> : <Fragment key={i}>{text}</Fragment>;
         })}
       </span>
     </>

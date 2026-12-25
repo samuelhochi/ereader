@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { BookSummary } from '../src/db/library';
 import type { Block, Page, ReadingSession } from '../src/domain/types';
 import { parseCsv, toCsv } from '../src/io/exports';
-import { buildChunks, buildFlow, splitByMarks } from '../src/reader/flow';
+import { readStyles, shiftStyles, splitByStyles, toggleStyle } from '../src/capture/styles';
+import { buildChunks, buildFlow, buildToc, findChapters, splitByMarks, visibleChapters } from '../src/reader/flow';
 import { niceTicks } from '../src/stats/charts';
 import { computeStats } from '../src/stats/stats';
 
@@ -12,6 +13,28 @@ const page = (n: number, ...blocks: Block[]): Page => ({
 });
 const p = (text: string): Block => ({ kind: 'paragraph', text });
 
+describe('Hervorhebungen', () => {
+  const [bold, italic] = ['\uE001', '\uE002'];
+  it('liest fette und kursive Bereiche aus den Markierungen', () => {
+    expect(readStyles(`Das ist ${bold}sehr ${bold}wichtig und ${italic}neu.`)).toEqual({ text: 'Das ist sehr wichtig und neu.', styles: [{ start: 8, end: 20, bold: true }, { start: 25, end: 29, italic: true }] });
+  });
+  it('verschiebt Hervorhebungen beim Bearbeiten', () => {
+    const styles = [{ start: 4, end: 9, bold: true }];
+    expect(shiftStyles('Ein guter Tag', 'Das ist Ein guter Tag', styles)).toEqual([{ start: 12, end: 17, bold: true }]);
+    expect(shiftStyles('Ein guter Tag', 'Ein guter Tag!', styles)).toEqual(styles);
+    expect(shiftStyles('Ein guter Tag', 'Ein Tag', styles)).toEqual([]);
+  });
+  it('schaltet Hervorhebungen ein und wieder aus', () => {
+    const on = toggleStyle(undefined, 0, 6, 'bold');
+    expect(on).toEqual([{ start: 0, end: 6, bold: true }]);
+    expect(toggleStyle(on, 2, 4, 'bold')).toEqual([{ start: 0, end: 2, bold: true }, { start: 4, end: 6, bold: true }]);
+    expect(toggleStyle(on, 3, 9, 'italic')).toEqual([{ start: 0, end: 3, bold: true }, { start: 3, end: 6, bold: true, italic: true }, { start: 6, end: 9, italic: true }]);
+  });
+  it('zerlegt einen Textteil ohne Verlust', () => {
+    expect(splitByStyles('guter Tag', 4, [{ start: 0, end: 9, bold: true }])).toEqual([{ text: 'guter', bold: true, italic: false }, { text: ' Tag', bold: false, italic: false }]);
+  });
+});
+
 describe('Lesefluss', () => {
   it('verbindet Absätze und Silbentrennung über Seiten hinweg', () => {
     const [item, ...rest] = buildFlow([page(1, p('Sie las in der Biblio-')), page(2, p('thek bis zum Abend.'))]);
@@ -20,6 +43,24 @@ describe('Lesefluss', () => {
   });
   it('verbindet nichts, wenn Seiten dazwischen fehlen', () => {
     expect(buildFlow([page(1, p('Sie ging in')), page(5, p('das Haus.'))])).toHaveLength(2);
+  });
+  it('führt einen Absatz über Bild und Legende hinweg weiter', () => {
+    const items = buildFlow([page(1, p('Sie ging in'), { kind: 'image', assetId: 'a', alt: '' }, { kind: 'caption', text: 'Das Haus' }), page(2, p('das Haus.'))]);
+    expect(items.map((i) => i.kind)).toEqual(['paragraph', 'image', 'caption']);
+  });
+  it('zeigt einen Seitentitel nur einmal, als Kapitelüberschrift', () => {
+    const head = (n: number, header: string, text: string) => ({ ...page(n, p(text)), header });
+    const pages = [head(1, 'Mein Buch', 'Anfang.'), head(2, '1 Zunft der Uhrmacher', 'Neuer Satz.'), head(3, '1 Zunft der Uhrmacher', 'Noch ein Satz.'), head(4, '2 Lange Winter', 'Und dann kam')];
+    const chapters = findChapters(pages, { title: 'Mein Buch', author: '' });
+    expect([...chapters]).toEqual([['p2', '1 Zunft der Uhrmacher'], ['p4', '2 Lange Winter']]);
+    expect(buildFlow(pages, chapters).filter((i) => i.kind === 'chapter')).toHaveLength(2);
+    expect(buildToc(pages, chapters).map((t) => t.title)).toEqual(['1 Zunft der Uhrmacher', '2 Lange Winter']);
+  });
+  it('unterbricht für ein Kapitel keinen laufenden Absatz und wiederholt keine Überschrift', () => {
+    const running = [page(1, p('Sie ging in')), { ...page(2, p('das Haus.')), header: 'Zweiter Teil' }];
+    expect(visibleChapters(running, findChapters(running)).size).toBe(0);
+    const titled = [page(1, { kind: 'heading', text: 'Zunft der Uhrmacher' }, p('Text.')), { ...page(2, p('Mehr.')), header: '1 Zunft der Uhrmacher' }];
+    expect(findChapters(titled).size).toBe(0);
   });
   it('verliert beim Aufteilen keine Seite', () => {
     const pages = Array.from({ length: 95 }, (_, i) => page(i + 1, p('Ein Satz.')));

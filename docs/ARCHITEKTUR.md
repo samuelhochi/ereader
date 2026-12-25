@@ -17,12 +17,13 @@ React, TypeScript, Vite, Tailwind CSS, Dexie (IndexedDB) und tesseract.js. Es gi
 
 1. Das Foto wird sofort in `captures` gespeichert und erst nach erfolgreicher Verarbeitung entfernt.
 2. Schärfe messen (`straighten.ts`): Kantenbreite im Verhältnis zum Zeilenabstand. Zu unscharfe Fotos werden abgewiesen, ausser der Benutzer übernimmt sie ausdrücklich.
-3. Seite zuschneiden, Doppelseite trennen, Rauschen und Licht ausgleichen (`pixels.ts`), gerade richten, Wölbung glätten und auf einheitlichen Zeilenabstand bringen (`straighten.ts`, `photo.ts`).
+3. Umgebung des Papiers und grosse Bilder ausblenden (`paper.ts`), Seite zuschneiden, Doppelseite trennen, Rauschen und Licht ausgleichen (`pixels.ts`), gerade richten, Wölbung glätten und auf einheitlichen Zeilenabstand bringen (`straighten.ts`, `photo.ts`).
 4. Abbildungen suchen (`findIllustrations`). Nur eindeutige Merkmale zählen, nicht gelesener Text gilt nie als Bild.
 5. Zweimal lesen und je Zeile die sicherere Lesung behalten, unsichere und übersehene Stellen einzeln nachlesen (`ocr.ts`, `passes.ts`).
 6. Seitentitel, Seitenzahl, Haupttext und Fussnoten trennen (`structure.ts`, `pageNumber.ts`). Bereits bekannte Seitentitel des Buches helfen dabei.
-7. Zeilen zu Absätzen verbinden (`reflow.ts`).
-8. Eindeutige Lücken in der Aufnahmeserie ergänzen (`ordering.ts`). Unsichere Seiten erhalten `reviewed: false`.
+7. Strichstärke und Neigung jedes Wortes messen, Aufzählungspunkte suchen (`lettering.ts`). Hervorhebungen werden als Bereiche im Block gespeichert (`styles.ts`).
+8. Zeilen zu Absätzen, Aufzählungen, Zwischentiteln und Bildlegenden verbinden (`reflow.ts`).
+9. Eindeutige Lücken in der Aufnahmeserie ergänzen (`ordering.ts`). Unsichere Seiten erhalten `reviewed: false`.
 
 Römische Zahlen haben einen negativen Sortierwert und stehen darum vor Seite 1.
 

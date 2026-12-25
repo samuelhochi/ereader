@@ -63,6 +63,13 @@ try {
           Seitentitel: wordErrors(want.header ?? '', got.header ?? '') <= 0.34, Überschrift: wordErrors(want.heading ?? '', of('heading')) <= 0.34,
           Fussnoten: wordErrors(want.notes.join(' '), of('footnote')) <= 0.2, Absätze: got.blocks.filter((b) => b.kind === 'paragraph').length === want.body.length,
         };
+        if (want.items) {
+          const styled = (key) => got.blocks.flatMap((b) => (b.styles ?? []).filter((x) => x[key]).map((x) => (b.kind === 'item' ? '' : b.text.slice(x.start, x.end)))).join(' ').trim();
+          parts.Aufzählung = JSON.stringify(got.blocks.filter((b) => b.kind === 'item').map((b) => words(b.text).join(' '))) === JSON.stringify(want.items.map((t) => words(t).join(' ')));
+          parts.Legende = wordErrors(want.caption, of('caption')) < 0.1;
+          parts.Fett = words(styled('bold')).join(' ') === words(want.bold).join(' ');
+          parts.Kursiv = words(styled('italic')).join(' ') === words(want.italic).join(' ');
+        }
         const bad = Object.entries(parts).filter(([, ok]) => !ok).map(([k]) => k);
         failures += bad.length;
         lines.push(`${bad.length ? 'FEHL' : 'OK  '} Wortfehler ${(errors * 100).toFixed(1)} %, Bilder ${images}/${want.images}, Zahl ${got.number}/${want.number}, Titel ${JSON.stringify(got.header ?? null)}, Sicherheit ${got.confidence}${bad.length ? ` | falsch: ${bad.join(', ')}` : ''}`);

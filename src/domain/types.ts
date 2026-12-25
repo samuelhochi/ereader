@@ -71,10 +71,14 @@ export interface Book extends BaseRecord {
   archived: boolean;
 }
 
+/** Hervorgehobener Bereich im Text eines Blocks. */
+export interface TextStyle { start: number; end: number; bold?: boolean; italic?: boolean }
+
+/** `item` ist ein Punkt einer Aufzählung, `caption` die Legende zur Abbildung darüber. */
+export type TextKind = 'heading' | 'paragraph' | 'item' | 'caption' | 'footnote';
+
 export type Block =
-  | { kind: 'heading'; text: string }
-  | { kind: 'paragraph'; text: string }
-  | { kind: 'footnote'; text: string }
+  | { kind: TextKind; text: string; styles?: TextStyle[] }
   | { kind: 'image'; assetId: Id; alt: string };
 
 export type NumberSource = 'detected' | 'inferred' | 'manual' | 'missing';
@@ -198,6 +202,10 @@ export interface Capture {
   error: string;
   /** Auch lesen, wenn das Foto als zu unscharf gilt. */
   force?: boolean;
+  /** Seite, deren Text ersetzt wird, statt eine neue anzulegen. */
+  replacePageId?: Id;
+  /** Welche Seite des Fotos gemeint ist: 0 links oder einzeln, 1 rechts. */
+  part?: number;
   createdAt: Iso;
 }
 

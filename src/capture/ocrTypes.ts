@@ -1,3 +1,5 @@
+export interface OcrWord { text: string; x0: number; y0: number; x1: number; y1: number; confidence?: number }
+
 /** Eine erkannte Textzeile mit Lage im Foto (Pixel). */
 export interface OcrLine {
   text: string;
@@ -9,6 +11,12 @@ export interface OcrLine {
   confidence: number;
   /** Schriftgrösse der Zeile. Anders als die Höhe unabhängig von Ober- und Unterlängen. */
   size?: number;
+  /** Einzelne Wörter mit ihrer Lage, solange sie zum Text passen. */
+  words?: OcrWord[];
+  /** Text mit unsichtbaren Zeichen vor fetten und kursiven Wörtern, siehe `styles.ts`. */
+  marked?: string;
+  /** Aufzählungspunkt vor der Zeile: linke Kante des Textes dahinter. */
+  bullet?: number;
 }
 
 export function median(values: number[]): number {

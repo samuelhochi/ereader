@@ -102,6 +102,14 @@ dialog[open] { animation: sheet-in 200ms ease-out; }
 .flow h2 + p, .flow figure + p, .flow p.first { text-indent: 0; }
 .flow p.footnote { font-size: 0.78em; line-height: 1.4; text-indent: 0; text-align: left; color: var(--soft); margin: 0.7em 0; padding-top: 0.5em; border-top: 1px solid var(--rule); }
 .flow p.footnote + p.footnote { margin-top: -0.4em; padding-top: 0; border-top: 0; }
+.flow.ragged { hyphens: manual; -webkit-hyphens: manual; }
+.flow p.item { position: relative; text-indent: 0; margin: 0.3em 0; padding-left: 1.25em; }
+.flow p.item::before { content: '•'; position: absolute; left: 0.25em; }
+.flow p.item + p:not(.item) { margin-top: 0.5em; text-indent: 0; }
+.flow p.caption { text-indent: 0; text-align: center; font-size: 0.85em; font-style: italic; line-height: 1.4; margin: -0.4em 0 1.2em; }
+.flow p.caption + p { text-indent: 0; }
+.flow h2.chapter { font-size: 1.6em; font-weight: 700; margin-top: 2em; }
+.flow h2.chapter:first-child { margin-top: 0.6em; }
 .flow h2 {
   font-size: 1.35em; line-height: 1.25; font-weight: 600; text-align: left; hyphens: manual; -webkit-hyphens: manual;
   margin: 1.4em 0 0.8em; break-after: avoid; break-inside: avoid;

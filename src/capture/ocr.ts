@@ -53,6 +53,7 @@ export async function recognizeLines(image: Blob, language: BookLanguage, mode: 
           text: words.map((w, i) => (i === 0 ? '' : w.bbox.x0 - words[i - 1]!.bbox.x1 > (line.bbox.y1 - line.bbox.y0) * 1.8 ? '  ' : ' ') + w.text).join(''),
           x0: words[0]!.bbox.x0, x1: words[words.length - 1]!.bbox.x1,
           y0: line.bbox.y0, y1: line.bbox.y1, size: line.rowAttributes?.rowHeight || line.bbox.y1 - line.bbox.y0,
+          words: words.map((w) => ({ text: w.text, confidence: w.confidence, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1 })),
           confidence: words.reduce((s, w) => s + w.confidence, 0) / words.length,
         });
       }

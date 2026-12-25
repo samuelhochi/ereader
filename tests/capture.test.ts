@@ -94,6 +94,30 @@ describe('Aufbau der Seite', () => {
   });
 });
 
+describe('Aufzählungen, Zwischentitel und Legenden', () => {
+  const rows = [200, 250, 300, 350].map((y) => line('Eine ganz gewöhnliche Zeile des Haupttextes', y));
+  it('macht aus jedem Punkt einen eigenen Eintrag und schliesst ihn richtig ab', () => {
+    const list = reflow([...rows,
+      line('Mehr Werkzeug für die Lehrlinge und neue Tische für die Turm-', 400, { bullet: 140 }), line('werkstatt', 450, { x0: 141, x1: 300 }),
+      line('Eine zweite Laterne', 500, { bullet: 140, x1: 500 }), line('Der Rat las die Liste zweimal durch und', 550)]);
+    expect(list.map((b) => [b.kind, b.text])).toEqual([
+      ['paragraph', Array(4).fill('Eine ganz gewöhnliche Zeile des Haupttextes').join(' ')],
+      ['item', 'Mehr Werkzeug für die Lehrlinge und neue Tische für die Turmwerkstatt'], ['item', 'Eine zweite Laterne'], ['paragraph', 'Der Rat las die Liste zweimal durch und']]);
+  });
+  it('erkennt einen freistehenden Zwischentitel in gleicher Schriftgrösse', () => {
+    expect(reflow([...rows, line('Der Streit um die Uhr', 450, { x0: 340, x1: 660 }), ...rows.map((r) => ({ ...r, y0: r.y0 + 320, y1: r.y1 + 320 }))]).map((b) => b.kind)).toEqual(['paragraph', 'heading', 'paragraph']);
+  });
+  it('hält eine kurze kursive Zeile unter einem Bild für die Legende', () => {
+    const blocks = reflow([...rows, line('Blick vom Turm', 820, { x1: 400, marked: '\uE002Blick \uE002vom \uE002Turm' })], [{ x0: 100, x1: 900, y1: 790 }]);
+    expect(blocks.map((b) => b.kind)).toEqual(['paragraph', 'caption']);
+  });
+  it('verwirft Reste vom Fotorand über dem Seitentitel', () => {
+    const page = analyzeStructure([line('XEN RAK', 60, { x0: 300, x1: 500, y1: 110, confidence: 60 }), line('3 Die Zunft der Uhrmacher: Regeln und Streit', 120, { x0: 300, x1: 700 }), ...rows, line('5', 520, { x0: 490, x1: 510 })], 50);
+    expect(page).toMatchObject({ header: '3 Die Zunft der Uhrmacher: Regeln und Streit', number: { label: '5' } });
+    expect(page.body).toHaveLength(4);
+  });
+});
+
 describe('Lesedurchgänge', () => {
   it('nimmt je Zeile die sicherere Lesung und ergänzt fehlende', () => {
     const merged = mergePasses([line('Dcr Zug', 100, { confidence: 60 }), line('hielt an', 150)], [line('Der Zug', 101, { confidence: 93 }), line('im Regen', 200)]);

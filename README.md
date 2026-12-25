@@ -4,7 +4,7 @@ Web-App, die gedruckte Buchseiten fotografiert, den Text erkennt und als E-Book 
 
 ## Funktionen
 
-- **Erfassen:** iPhone-Kamera, Serienaufnahme oder vorhandene Fotos, sofortige Prüfung der Schärfe, Einzel- und Doppelseiten, Deutsch und Englisch. Abbildungen werden ausgeschnitten, Silbentrennungen aufgelöst, Seitentitel und Fussnoten vom Text getrennt, Seiten nach ihrer Seitenzahl eingeordnet.
+- **Erfassen:** iPhone-Kamera, Serienaufnahme oder vorhandene Fotos, sofortige Prüfung der Schärfe, Einzel- und Doppelseiten, Deutsch und Englisch. Abbildungen werden ausgeschnitten, Silbentrennungen aufgelöst, Seitentitel und Fussnoten vom Text getrennt, Fett- und Kursivschrift, Aufzählungen, Zwischentitel und Bildlegenden übernommen, Seiten nach ihrer Seitenzahl eingeordnet.
 - **Lesen:** zehn Schriften, Schriftgrösse, Helligkeit, drei Seitenfarben, Umblättern oder Scrollen, Buchzeichen, Markierungen mit Notizen, Suche, Vorlesen.
 - **Bibliothek:** Titelbilder, gelesene Seiten, Sammlungen, Filter, Mehrfachauswahl, Archiv, Papierkorb.
 - **Daten:** Profile mit Rollen, Änderungsverlauf, Sicherung, Abgleich zwischen Geräten mit Konfliktauswahl, Export als ZIP, PDF, Excel, CSV und JSON.
@@ -29,7 +29,7 @@ Voraussetzung ist Node.js 26.
 | `npm test` | Tests der Logik |
 | `npm run build` | App nach `dist` bauen |
 | `npm run test:e2e` | Gebaute App in Microsoft Edge im iPhone-Format prüfen, Bilder in `e2e/output` |
-| `npm run test:ocr` | Texterkennung an zehn künstlich verschlechterten Buchfotos messen |
+| `npm run test:ocr` | Texterkennung an elf künstlich verschlechterten Buchfotos messen |
 
 Der Aufbau steht in [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md), Änderungen im [CHANGELOG](CHANGELOG.md).
 
