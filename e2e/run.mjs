@@ -1,5 +1,6 @@
 // Prüft die gebaute App im Browser im Format des iPhone 17 (402 x 874).
 // Aufruf: npm run build, danach npm run test:e2e. Bilder landen in e2e/output.
+// Mit E2E_URL wird stattdessen eine veröffentlichte Adresse geprüft.
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -8,7 +9,7 @@ import { renderSamples, TEXTS } from './sample-pages.mjs';
 const out = 'e2e/output';
 const port = 4179;
 mkdirSync(out, { recursive: true });
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--base', '/ereader/', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' });
+const server = process.env.E2E_URL ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--base', '/ereader/', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' });
 const browser = await chromium.launch({ channel: 'msedge', args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 let failures = 0;
 const check = (name, ok, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'OK  ' : 'FEHL'} ${name}${detail ? ` | ${detail}` : ''}`); };
@@ -30,8 +31,8 @@ try {
   page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
   page.on('pageerror', (e) => problems.push(String(e)));
   const external = [];
-  page.on('request', (r) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(r.url())) external.push(r.url()); });
-  const url = `http://127.0.0.1:${port}/ereader/`; // wie auf GitHub Pages
+  page.on('request', (r) => { if (!/^(blob:|data:)/.test(r.url()) && !r.url().startsWith(new URL(url).origin)) external.push(r.url()); });
+  const url = process.env.E2E_URL ?? `http://127.0.0.1:${port}/ereader/`; // wie auf GitHub Pages
   for (let i = 0; i < 40; i++) { try { await page.goto(url); break; } catch { await new Promise((r) => setTimeout(r, 150)); } }
   const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
   const db = (store) => page.evaluate((name) => new Promise((resolve, reject) => {
@@ -267,7 +268,7 @@ try {
   for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: `${out}/abbruch.png` }).catch(() => {});
 } finally {
   await browser.close();
-  server.kill();
+  server?.kill();
 }
 console.log(failures ? `${failures} Prüfungen fehlgeschlagen` : 'Alle Prüfungen bestanden');
 process.exitCode = failures ? 1 : 0;
