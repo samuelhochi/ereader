@@ -56,7 +56,7 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     const fail = (error: unknown) => {
       console.error(error);
       const quota = error instanceof Error && /quota/i.test(`${error.name} ${error.message}`);
-      show(quota ? 'Der Speicher ist voll. Lösche Originalfotos oder leere den Papierkorb.'
+      show(quota ? 'Der Speicher ist voll. Lösche Fotos von Buchseiten oder leere den Papierkorb.'
         : error instanceof Error && error.message ? error.message : 'Das hat nicht funktioniert.', 'error');
     };
     return {

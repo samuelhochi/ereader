@@ -74,5 +74,5 @@ export const DEFAULT_SETTINGS: UserSettings = {
   defaultLanguage: 'de',
   justify: false,
   backupReminderDays: 14,
-  keepScans: true,
+  keepPhotos: false,
 };

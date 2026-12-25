@@ -1,7 +1,7 @@
 import { inferMissingNumbers } from '../domain/ordering';
 import type { Block, Capture, NumberSource, Page } from '../domain/types';
 import { db, nowIso, uuid } from '../db/db';
-import { loadPages, saveAsset } from '../db/library';
+import { loadPages, releaseScans, saveAsset } from '../db/library';
 import { createRecord, updateRecord } from '../db/repo';
 import { getCurrentUserId } from '../db/session';
 import { releaseOcr } from './ocr';
@@ -59,6 +59,7 @@ export async function processQueue(): Promise<void> {
     running = false;
     setCurrent(null);
     await releaseOcr();
+    await releaseScans();
   }
 }
 
@@ -122,20 +123,21 @@ async function processCapture(capture: Capture): Promise<void> {
     }, { note: 'Text nochmals erkannt' });
     return;
   }
-  const scan = user?.settings.keepScans === false ? null : await resizePhoto(capture.blob, 2600, 0.75);
-  const scanAssetId = scan ? await saveAsset(scan, 'scan', book.id) : null;
+  const isSure = (r: RecognizedPage) => r.number !== null && r.number.certainty >= 0.6 && r.confidence >= 85;
+  // Das Foto bleibt nur, solange jemand die Seite noch damit vergleichen muss.
+  const keep = user?.settings.keepPhotos || !recognized.every(isSure);
+  const scanAssetId = keep ? await saveAsset(await resizePhoto(capture.blob, 2600, 0.75), 'scan', book.id) : null;
 
   for (const [index, result] of recognized.entries()) {
     const blocks = await toBlocks(result);
     if (blocks.length === 0 && recognized.length > 1) continue;
     if (blocks.length === 0) throw new Error('Auf diesem Foto wurde kein Text gefunden. Bitte nochmals fotografieren. Ist es eine reine Bildseite, übernimm sie trotzdem.');
-    const certain = result.number !== null && result.number.certainty >= 0.6;
     const numberSource: NumberSource = result.number ? 'detected' : 'missing';
     await createRecord('pages', {
       bookId: book.id, label: result.number?.label ?? null, sortKey: result.number?.sortKey ?? null,
       numberSource, header: result.header, blocks, confidence: result.confidence,
       // Sicher erkannte Seiten sind sofort lesbar, unsichere landen in der Prüfliste.
-      reviewed: certain && result.confidence >= 85,
+      reviewed: isSure(result),
       seriesId: capture.seriesId, seq: capture.seq + index / 10, scanAssetId,
     });
   }

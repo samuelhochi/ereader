@@ -91,6 +91,11 @@ try {
   check('Abbildung und Überschrift Seite 46', JSON.stringify(byLabel('46')?.blocks.map((b) => b.kind)) === '["heading","paragraph","image","paragraph"]', JSON.stringify(byLabel('46')?.blocks.map((b) => b.kind)));
   check('Seitenzahl nicht im Text', !/\b46\b/.test(text(byLabel('46'))));
 
+  const scans = async () => (await db('assets')).filter((a) => a.kind === 'scan');
+  const waiting = new Set(pages.filter((p) => !p.reviewed).map((p) => p.scanAssetId));
+  check('Fotos fertiger Seiten gelöscht, Abbildung bleibt', pages.every((p) => p.reviewed === (p.scanAssetId === null) || waiting.has(p.scanAssetId)) && (await scans()).length === waiting.size && (await db('assets')).some((a) => a.kind === 'illustration'), `${waiting.size} noch zu prüfen`);
+  const keepPhotos = async () => { await page.goto(`${url}#/settings/defaults`); await page.getByRole('switch', { name: 'Fotos der Buchseiten behalten' }).click(); await page.waitForTimeout(600); };
+
   await newBook('The Workshop', 'T. Sample', 'Englisch', 120);
   await upload('en-7');
   check('Texterkennung Englisch', true, `${await waitForOcr(7)} s`);
@@ -263,6 +268,7 @@ try {
   await shot('27-fussnoten');
 
   /* Aufzählung, Auszeichnungen, Bildlegende und Kapitel aus dem Seitentitel */
+  await keepPhotos();
   await page.goto(`${url}#/capture/${book.id}`);
   await snap(shutter, `${out}/hard/auszeichnungen.jpg`);
   await waitForOcr(9);
@@ -333,6 +339,20 @@ try {
   for (let i = 0; i < 120 && ((await db('captures')).length || (await db('pages')).find((p) => p.label === '71').blocks[0].text.startsWith('Alt')); i++) await page.waitForTimeout(500);
   const again = (await db('pages')).filter((p) => p.label === '71');
   check('Seite aus dem Originalfoto nochmals gelesen', again.length === 1 && again[0].id === rich.id && again[0].blocks.map((b) => b.kind).join(' ') === kinds, again[0]?.blocks[0].text.slice(0, 30));
+
+  /* Seite aus einer früheren Version: Foto bleibt, bis der Benutzer entscheidet */
+  await page.evaluate((id) => new Promise((done) => { const open = indexedDB.open('ereader'); open.onsuccess = () => { const t = open.result.transaction('pages', 'readwrite'); const s = t.objectStore('pages'); s.get(id).onsuccess = (e) => { const p = e.target.result; p.reviewed = true; p.blocks.forEach((b) => delete b.layout); s.put(p); }; t.oncomplete = () => { open.result.close(); done(); }; }; }), rich.id);
+  await keepPhotos();
+  const has = async (label) => (await db('pages')).find((p) => p.label === label).scanAssetId !== null;
+  check('Foto einer früheren Seite bleibt vorerst', await has('71'));
+  await page.goto(`${url}#/book/${book.id}`);
+  await page.getByText('Fotos früherer Seiten').waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${out}/33-fruehere-fotos.png`, fullPage: true });
+  await page.getByRole('button', { name: 'Nur Fotos löschen' }).click();
+  await page.getByRole('button', { name: 'Fotos löschen', exact: true }).click();
+  await page.getByText('Fotos früherer Seiten').waitFor({ state: 'detached' });
+  check('Fotos früherer Seiten gelöscht, Text bleibt', !(await has('71')) && (await db('pages')).find((p) => p.label === '71').blocks.length > 5);
   await page.goto(`${url}#/book/${book.id}`);
   await page.getByRole('button', { name: 'Buchmenü' }).click();
   const [bookPdf] = await Promise.all([page.waitForEvent('download'), page.getByText('Als PDF exportieren').click()]);

@@ -4,7 +4,7 @@ Web-App, die gedruckte Buchseiten fotografiert, den Text erkennt und als E-Book 
 
 ## Funktionen
 
-- **Erfassen:** iPhone-Kamera, Serienaufnahme oder vorhandene Fotos, sofortige Prüfung der Schärfe, Einzel- und Doppelseiten, Deutsch und Englisch. Abbildungen werden ausgeschnitten, Silbentrennungen aufgelöst, Seitentitel und Fussnoten vom Text getrennt, Fett- und Kursivschrift, Aufzählungen, Titel in drei Stufen, Einzüge, Abstände, Zitate, Kästen und Bildlegenden übernommen, Seiten nach ihrer Seitenzahl eingeordnet.
+- **Erfassen:** iPhone-Kamera, Serienaufnahme oder vorhandene Fotos, sofortige Prüfung der Schärfe, Einzel- und Doppelseiten, Deutsch und Englisch. Abbildungen werden ausgeschnitten, Silbentrennungen aufgelöst, Seitentitel und Fussnoten vom Text getrennt, Fett- und Kursivschrift, Aufzählungen, Titel in drei Stufen, Einzüge, Abstände, Zitate, Kästen und Bildlegenden übernommen, Seiten nach ihrer Seitenzahl eingeordnet. Das Foto einer Buchseite wird gelöscht, sobald die Seite überführt ist.
 - **Lesen:** zehn Schriften, Schriftgrösse, Helligkeit, drei Seitenfarben, Umblättern oder Scrollen, Buchzeichen, Markierungen mit Notizen, Suche, Vorlesen.
 - **Bibliothek:** Titelbilder, gelesene Seiten, Sammlungen, Filter, Mehrfachauswahl, Archiv, Papierkorb.
 - **Daten:** Profile mit Rollen, Änderungsverlauf, Sicherung, Abgleich zwischen Geräten mit Konfliktauswahl, Export als ZIP, PDF, Excel, CSV und JSON.

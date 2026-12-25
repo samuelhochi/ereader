@@ -144,7 +144,10 @@ async function apply(group: Group, direction: 'undo' | 'redo') {
       const current = await table(step.name).get(step.id);
       if (!current) continue;
       const userId = await authorize(step.name, step.id);
-      const patch: Partial<BaseRecord> = target ?? { deletedAt: nowIso() };
+      const patch: Partial<BaseRecord> = target ? { ...target } : { deletedAt: nowIso() };
+      // Das Foto der Seite kann inzwischen gelöscht sein.
+      const scan = (patch as Partial<TableMap['pages']>).scanAssetId;
+      if (scan && !(await db.assets.get(scan))) (patch as Partial<TableMap['pages']>).scanAssetId = null;
       const next = advance(current as BaseRecord, patch, userId);
       await db.table(step.name).put(next);
       const change = diff(current, next);
@@ -232,7 +235,7 @@ export const restoreRecords = (name: SyncTable, ids: string[], options: WriteOpt
   change(name, ids, () => ({ deletedAt: null }) as never, 'restore', options);
 
 /** Löscht endgültig und hinterlässt einen Vermerk, damit ein Import nichts zurückbringt. */
-export async function purgeRecords(name: SyncTable, ids: string[], note = ''): Promise<void> {
+export async function purgeRecords(name: SyncTable, ids: string[], note = '', keepUndo = false): Promise<void> {
   await db.transaction('rw', db.tables, async () => {
     for (const id of ids) {
       const current = await table(name).get(id);
@@ -251,5 +254,5 @@ export async function purgeRecords(name: SyncTable, ids: string[], note = ''): P
       await writeAudit(name, id, 'purge', name === 'pages' ? { gelöscht: true } : forAudit(current), null, userId, note);
     }
   });
-  clearUndo();
+  if (!keepUndo) clearUndo();
 }

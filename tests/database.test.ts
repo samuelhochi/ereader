@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, DEFAULT_SETTINGS } from '../src/db/db';
-import { createBook, findDuplicates, loadPages, loadSummaries, mergeBooks, saveAsset, savePosition } from '../src/db/library';
+import { createBook, deleteScans, findDuplicates, loadPages, loadSummaries, mergeBooks, releaseScans, saveAsset, savePosition } from '../src/db/library';
 import { createRecord, purgeRecords, redo, restoreRecords, trashRecords, undo, updateRecord } from '../src/db/repo';
 import { setCurrentUserId } from '../src/db/session';
 import { applyMerge, buildArchive, planMerge, readArchive, restoreArchive } from '../src/sync/archive';
@@ -25,6 +25,49 @@ beforeEach(async () => {
   await wipe();
   adminId = (await addUser('Admin', 'admin')).id;
   setCurrentUserId(adminId);
+});
+
+describe('Fotos der Buchseiten', () => {
+  const setup = async (patch: { reviewed?: boolean; old?: boolean }, scan?: string) => {
+    const book = (await db.books.toArray())[0] ?? await createBook(input, null);
+    const scanAssetId = scan ?? await saveAsset(photo(`Foto ${Math.random()}`), 'scan', book.id);
+    const page = await addPage(book.id, 5);
+    await updateRecord('pages', page.id, { scanAssetId, reviewed: patch.reviewed ?? true, blocks: [{ kind: 'paragraph', text: 'Text', ...(!patch.old && { layout: {} }) }] });
+    return { id: page.id, scanAssetId };
+  };
+  it('löscht nur Fotos fertig überführter Seiten und behält Text und Abbildungen', async () => {
+    const done = await setup({});
+    const open = await setup({ reviewed: false });
+    const old = await setup({ old: true });
+    const picture = await saveAsset(photo('Abbildung'), 'illustration', (await db.books.toArray())[0]!.id);
+    await releaseScans();
+    expect((await db.assets.toCollection().primaryKeys()).sort()).toEqual([open.scanAssetId, old.scanAssetId, picture].sort());
+    expect(await db.pages.get(done.id)).toMatchObject({ scanAssetId: null, blocks: [{ text: 'Text' }] });
+    await deleteScans(() => true);
+    expect(await db.assets.toCollection().primaryKeys()).toEqual([picture]);
+  });
+  it('wartet bei einer Doppelseite auf beide Seiten', async () => {
+    const left = await setup({});
+    const right = await setup({ reviewed: false }, left.scanAssetId);
+    await releaseScans();
+    expect(await db.assets.count()).toBe(1);
+    await updateRecord('pages', right.id, { reviewed: true });
+    await releaseScans();
+    expect(await db.assets.count()).toBe(0);
+  });
+  it('behält Fotos auf Wunsch', async () => {
+    await setup({});
+    await updateRecord('users', adminId, { settings: { ...DEFAULT_SETTINGS, keepPhotos: true } });
+    await releaseScans();
+    expect(await db.assets.count()).toBe(1);
+  });
+  it('lässt Rückgängig nach dem Löschen zu, ohne auf das fehlende Foto zu verweisen', async () => {
+    const page = await setup({ reviewed: false });
+    await updateRecord('pages', page.id, { reviewed: true }, { undo: 'Seite bearbeitet' });
+    await releaseScans();
+    expect(await undo()).toBe('Seite bearbeitet');
+    expect(await db.pages.get(page.id)).toMatchObject({ reviewed: false, scanAssetId: null });
+  });
 });
 
 describe('Datenbank', () => {

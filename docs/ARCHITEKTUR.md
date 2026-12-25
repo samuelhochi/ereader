@@ -24,6 +24,7 @@ React, TypeScript, Vite, Tailwind CSS, Dexie (IndexedDB) und tesseract.js. Es gi
 7. Strichstärke und Neigung jedes Wortes messen, Aufzählungspunkte suchen (`lettering.ts`). Hervorhebungen werden als Bereiche im Block gespeichert (`styles.ts`).
 8. Zeilen zu Absätzen, Aufzählungen, Zwischentiteln und Bildlegenden verbinden (`reflow.ts`). Dabei entsteht zu jedem Block ein `layout` mit Stufe, Abstand, Einzug, Ausrichtung und Kasten. Alle Masse sind relativ zu Zeile und Schriftgrösse. Lesemodus und PDF setzen sie um, Blöcke ohne `layout` aus älteren Versionen behalten die bisherige Darstellung.
 9. Eindeutige Lücken in der Aufnahmeserie ergänzen (`ordering.ts`). Unsichere Seiten erhalten `reviewed: false`.
+10. Das Foto der Buchseite wird nur für unsichere Seiten aufbewahrt und nach der Bestätigung gelöscht (`releaseScans` in `library.ts`). Seiten aus Versionen vor 1.3 behalten ihres, bis der Benutzer sie nochmals liest oder die Fotos löscht.
 
 Römische Zahlen haben einen negativen Sortierwert und stehen darum vor Seite 1.
 

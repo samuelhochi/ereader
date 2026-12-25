@@ -7,7 +7,7 @@ import { resizePhoto } from '../../capture/photo';
 import { labelToSortKey } from '../../capture/pageNumber';
 import type { Block, Layout, Page, TextKind } from '../../domain/types';
 import { db } from '../../db/db';
-import { loadPages, needsReview, saveAsset } from '../../db/library';
+import { loadPages, needsReview, releaseScans, saveAsset } from '../../db/library';
 import { trashRecords, updateRecord } from '../../db/repo';
 import { go, useFeedback, useSession } from '../app-state';
 import { AssetImage, Button, Empty, Field, IconButton, MenuButton, pickFiles, Screen, Sheet, Toggle } from '../components';
@@ -111,6 +111,7 @@ function Editor({ page }: { page: Page }) {
       label: label.trim() || null, sortKey, header: header.trim() || null, blocks: cleaned, reviewed: true,
       numberSource: label.trim() === (page.label ?? '') ? page.numberSource : label.trim() ? 'manual' : 'missing',
     }, { undo: 'Seite bearbeitet' });
+    await releaseScans();
     const next = (await loadPages(page.bookId)).find((p) => p.id !== page.id && needsReview(p));
     go(next && !page.reviewed ? `page/${next.id}` : `book/${page.bookId}`);
   }, 'Seite gespeichert');

@@ -1,5 +1,12 @@
 # Änderungen
 
+## 1.4.0 – 25.12.2026
+
+- Das Foto einer Buchseite wird gelöscht, sobald die Seite fertig überführt ist. Text und Abbildungen bleiben erhalten.
+- Seiten, die noch zu prüfen sind, behalten ihr Foto bis zur Bestätigung
+- Fotos bereits erfasster Seiten werden ebenfalls gelöscht. Für Seiten aus Versionen vor 1.3 bietet das Buch vorher an, sie nochmals zu lesen.
+- Wer die Fotos behalten will, schaltet das unter «Standardwerte» ein
+
 ## 1.3.1 – 25.12.2026
 
 - Ein Foto ohne Text wird nicht mehr wegen eines einzelnen Zeichens als Seite übernommen

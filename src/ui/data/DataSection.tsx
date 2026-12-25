@@ -3,7 +3,7 @@ import { Download, FileDown, FileUp, GitMerge, History, RotateCcw, Trash2 } from
 import { useState } from 'react';
 import type { BaseRecord, SyncRun } from '../../domain/types';
 import { db } from '../../db/db';
-import { purgeRecords, updateRecord } from '../../db/repo';
+import { deleteScans } from '../../db/library';
 import { exportList, deliver, importList } from '../../io/exports';
 import { applyMerge, archiveName, buildArchive, logRun, planMerge, readArchive, restoreArchive, type Choice, type MergePlan } from '../../sync/archive';
 import { go, useFeedback, useSession } from '../app-state';
@@ -61,13 +61,8 @@ export function DataSection() {
     await work('Wiederherstellung läuft …', async () => restoreArchive(await readArchive(source), name), 'Wiederhergestellt');
   };
   const removeScans = async () => {
-    if (!(await confirm({ title: 'Originalfotos löschen?', text: 'Text und Abbildungen bleiben erhalten. Die Fotos selbst lassen sich nicht zurückholen.', action: 'Fotos löschen', danger: true }))) return;
-    await work('Fotos werden gelöscht …', async () => {
-      const ids = await db.assets.filter((a) => a.kind === 'scan').primaryKeys();
-      const pages = await db.pages.filter((p) => p.scanAssetId !== null).toArray();
-      for (const p of pages) await updateRecord('pages', p.id, { scanAssetId: null });
-      await purgeRecords('assets', ids, 'Originalfotos gelöscht');
-    }, 'Originalfotos gelöscht');
+    if (!(await confirm({ title: 'Fotos der Buchseiten löschen?', text: 'Text und Abbildungen bleiben erhalten. Die Fotos selbst lassen sich nicht zurückholen, und die Seiten können danach nicht mehr nochmals gelesen werden.', action: 'Fotos löschen', danger: true }))) return;
+    await work('Fotos werden gelöscht …', () => deleteScans(() => true), 'Fotos der Buchseiten gelöscht');
   };
 
   return (
@@ -100,11 +95,11 @@ export function DataSection() {
       </Card>
       <Card title="Speicher">
         {storage?.usage !== undefined && <p className="text-sm">Belegt: {formatBytes(storage.usage)}{storage.quota ? ` von höchstens ${formatBytes(storage.quota)}` : ''}</p>}
-        <p className="mb-3 text-sm text-muted">Originalfotos: {scans ? `${scans.count} (${formatBytes(scans.bytes)})` : '…'}</p>
+        <p className="mb-3 text-sm text-muted">Fotos von Buchseiten: {scans ? `${scans.count} (${formatBytes(scans.bytes)})` : '…'}</p>
         <div className="flex flex-wrap gap-2">
           <Button icon={Trash2} onClick={() => go('trash')}>Papierkorb</Button>
           <Button icon={History} onClick={() => go('history')}>Änderungsverlauf</Button>
-          {canManage && !!scans?.count && <Button disabled={!!busy} onClick={() => void removeScans()}>Originalfotos löschen</Button>}
+          {canManage && !!scans?.count && <Button disabled={!!busy} onClick={() => void removeScans()}>Fotos der Buchseiten löschen</Button>}
         </div>
       </Card>
       {snapshots.length > 0 && (

@@ -4,6 +4,7 @@ import { Component, useEffect, useState, type ReactNode } from 'react';
 import { registerSW } from 'virtual:pwa-register';
 import { processQueue } from '../capture/queue';
 import { db, DEFAULT_SETTINGS } from '../db/db';
+import { releaseScans } from '../db/library';
 import { createRecord } from '../db/repo';
 import { setCurrentUserId } from '../db/session';
 import { Reader } from '../reader/Reader';
@@ -57,7 +58,7 @@ export function App() {
 function Shell() {
   const [view, id, extra] = useRoute();
   useEffect(() => {
-    void processQueue();
+    void releaseScans().catch(() => undefined).then(processQueue);
     // Bittet den Browser, die Daten bei Platzmangel nicht zu löschen.
     void navigator.storage?.persist?.().catch(() => undefined);
   }, []);

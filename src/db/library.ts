@@ -1,7 +1,7 @@
 import { comparePages } from '../domain/ordering';
 import type { Asset, Block, Book, BookLanguage, Page, Progress, UserSettings } from '../domain/types';
 import { db, DEFAULT_SETTINGS } from './db';
-import { createRecord, table, trashRecords, updateRecord, ValidationError } from './repo';
+import { can, createRecord, purgeRecords, table, trashRecords, updateRecord, ValidationError } from './repo';
 import { getCurrentUserId } from './session';
 
 export type BookStatus = 'unread' | 'reading' | 'finished';
@@ -77,6 +77,43 @@ export async function saveAsset(blob: Blob, kind: Asset['kind'], bookId: string 
   const existing = await db.assets.where('sha256').equals(hash).first();
   if (existing && existing.bookId === bookId && existing.kind === kind && !existing.deletedAt) return existing.id;
   return (await createRecord('assets', { bookId, kind, mime: blob.type || 'image/jpeg', sha256: hash, blob })).id;
+}
+
+/* ---------- Fotos der Buchseiten ---------- */
+
+/** Mit einer Version vor 1.3 gelesen: Der Aufbau des Buchs fehlt noch und lässt sich nur aus dem Foto nachholen. */
+export const lacksLayout = (p: Page): boolean => {
+  const texts = p.blocks.filter((b) => b.kind !== 'image');
+  return texts.length > 0 && texts.every((b) => !b.layout);
+};
+
+/**
+ * Löscht Fotos von Buchseiten endgültig. Text und Abbildungen bleiben.
+ * Ein Foto mit zwei Seiten geht erst, wenn `done` für beide gilt.
+ */
+export async function deleteScans(done: (p: Page) => boolean): Promise<number> {
+  const user = await db.users.get(getCurrentUserId() ?? '');
+  if (!can(user?.role, 'edit')) return 0;
+  return db.transaction('rw', db.tables, async () => {
+    const byScan = new Map<string, Page[]>();
+    await db.pages.each((p) => { if (p.scanAssetId) byScan.set(p.scanAssetId, [...(byScan.get(p.scanAssetId) ?? []), p]); });
+    let count = 0;
+    for (const [scan, pages] of byScan) {
+      if (!pages.every(done)) continue;
+      const note = 'Foto der Buchseite gelöscht';
+      for (const p of pages) await updateRecord('pages', p.id, { scanAssetId: null }, { note });
+      await purgeRecords('assets', [scan], note, true);
+      count++;
+    }
+    return count;
+  });
+}
+
+/** Räumt die Fotos fertig überführter Seiten weg. Seiten, die noch zu prüfen sind, behalten ihres zum Vergleichen. */
+export async function releaseScans(): Promise<void> {
+  const user = await db.users.get(getCurrentUserId() ?? '');
+  if (!user || user.settings.keepPhotos) return;
+  await deleteScans((p) => p.reviewed && !lacksLayout(p));
 }
 
 export interface BookInput {

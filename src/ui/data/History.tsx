@@ -16,7 +16,7 @@ const VERB: Record<ChangeKind, string> = {
 };
 const FIELD: Record<string, string> = {
   title: 'Titel', author: 'Autorin oder Autor', language: 'Sprache', category: 'Sammlung', totalPages: 'Seiten', coverAssetId: 'Titelbild', archived: 'Archiv',
-  label: 'Seitenzahl', header: 'Seitentitel', blocks: 'Text', reviewed: 'Geprüft', name: 'Name', role: 'Rolle', settings: 'Einstellungen', note: 'Notiz', color: 'Farbe', bookId: 'Buch', numberSource: 'Herkunft der Seitenzahl', avatarAssetId: 'Profilbild',
+  label: 'Seitenzahl', header: 'Seitentitel', blocks: 'Text', reviewed: 'Geprüft', name: 'Name', role: 'Rolle', settings: 'Einstellungen', note: 'Notiz', color: 'Farbe', bookId: 'Buch', scanAssetId: 'Foto der Seite', numberSource: 'Herkunft der Seitenzahl', avatarAssetId: 'Profilbild',
 };
 const HIDDEN = new Set(['deletedAt', 'sortKey', 'id', 'createdAt', 'updatedAt', 'updatedBy', 'rev', 'version', 'seq', 'seriesId', 'gelöscht']);
 

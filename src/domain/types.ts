@@ -47,8 +47,8 @@ export interface UserSettings {
   defaultLanguage: BookLanguage;
   justify: boolean;
   backupReminderDays: number;
-  /** Originalfotos nach der Texterkennung behalten. */
-  keepScans: boolean;
+  /** Fotos der Buchseiten behalten, auch wenn die Seite fertig überführt ist. */
+  keepPhotos: boolean;
 }
 
 export interface User extends BaseRecord {

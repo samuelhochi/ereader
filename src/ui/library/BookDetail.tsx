@@ -5,7 +5,7 @@ import { enqueue, queueState, rereadPages, retryCapture } from '../../capture/qu
 import { findGaps } from '../../domain/ordering';
 import type { Page } from '../../domain/types';
 import { db, uuid } from '../../db/db';
-import { findDuplicates, loadPages, needsReview, pageText, STATUS_LABEL, summarize } from '../../db/library';
+import { deleteScans, findDuplicates, lacksLayout, loadPages, needsReview, pageText, releaseScans, STATUS_LABEL, summarize } from '../../db/library';
 import { trashRecords, updateMany } from '../../db/repo';
 import { exportBookPdf, exportBooksZip } from '../../io/exports';
 import { go, useFeedback, useSession } from '../app-state';
@@ -48,10 +48,16 @@ export function BookDetail({ id }: { id: string }) {
     if (files.length && !images.length) throw new Error('Bitte wähle Bilddateien.');
     if (images.length) await enqueue(book.id, uuid(), 'auto', images);
   });
-  const reread = async () => {
-    const ready = pages.filter((p) => p.scanAssetId);
-    if (!(await confirm({ title: 'Alle Seiten nochmals lesen?', text: `Die App liest ${plural(ready.length, 'Seite', 'Seiten')} aus den gespeicherten Originalfotos neu. Von Hand korrigierter Text wird dabei ersetzt.`, action: 'Nochmals lesen' }))) return;
+  // Vor Version 1.3 gelesen: Hier entscheidet der Benutzer, bevor das Foto weg ist.
+  const old = user.settings.keepPhotos ? [] : pages.filter((p) => p.scanAssetId && p.reviewed && lacksLayout(p));
+  const reread = async (ready = pages.filter((p) => p.scanAssetId)) => {
+    if (!(await confirm({ title: 'Seiten nochmals lesen?', text: `Die App liest ${plural(ready.length, 'Seite', 'Seiten')} aus den gespeicherten Originalfotos neu. Von Hand korrigierter Text wird dabei ersetzt.`, action: 'Nochmals lesen' }))) return;
     void run(() => rereadPages(ready), 'Seiten werden nochmals gelesen');
+  };
+  const removeOldPhotos = async () => {
+    if (!(await confirm({ title: 'Fotos löschen?', text: 'Text und Abbildungen bleiben, wie sie sind. Die Fotos lassen sich nicht zurückholen.', action: 'Fotos löschen', danger: true }))) return;
+    const ids = new Set(old.map((p) => p.id));
+    void run(() => deleteScans((p) => ids.has(p.id) || (p.reviewed && !lacksLayout(p))), 'Fotos gelöscht');
   };
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -105,6 +111,16 @@ export function BookDetail({ id }: { id: string }) {
           </Card>
         )}
 
+        {canEdit && old.length > 0 && captures.length === 0 && (
+          <Card title="Fotos früherer Seiten">
+            <p className="mb-3 text-sm text-muted">{plural(old.length, 'Seite wurde', 'Seiten wurden')} gelesen, bevor die App den Aufbau des Buchs übernahm. Nachholen geht nur, solange die Fotos da sind. Danach löscht die App sie selbst.</p>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" icon={ScanText} onClick={() => void reread(old)}>Nochmals lesen</Button>
+              <Button icon={Trash2} onClick={() => void removeOldPhotos()}>Nur Fotos löschen</Button>
+            </div>
+          </Card>
+        )}
+
         {canEdit && duplicates.length > 0 && (
           <Card title="Doppelt erfasste Seiten" action={duplicates.length > 1 && (
             <Button variant="ghost" onClick={() => void run(() => trashRecords('pages', duplicates.flatMap((group) => [...group].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(1).map((p) => p.id)), { undo: 'Ältere Fassungen entfernt' }), 'Ältere Fassungen in den Papierkorb gelegt', { undoable: true })}>Überall neuste behalten</Button>
@@ -125,7 +141,7 @@ export function BookDetail({ id }: { id: string }) {
 
         {canEdit && review.length > 0 && (
           <Card title={`${plural(review.length, 'Seite', 'Seiten')} prüfen`} action={review.length > 1 && (
-            <Button variant="ghost" onClick={() => void run(() => updateMany('pages', review.filter((p) => p.sortKey !== null).map((p) => p.id), { reviewed: true }, { undo: 'Seiten bestätigt' }), 'Seiten mit Seitenzahl bestätigt', { undoable: true })}>Alle bestätigen</Button>
+            <Button variant="ghost" onClick={() => void run(async () => { await updateMany('pages', review.filter((p) => p.sortKey !== null).map((p) => p.id), { reviewed: true }, { undo: 'Seiten bestätigt' }); await releaseScans(); }, 'Seiten mit Seitenzahl bestätigt', { undoable: true })}>Alle bestätigen</Button>
           )}>
             <ul>
               {review.slice(0, 8).map((p) => (

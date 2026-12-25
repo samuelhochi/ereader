@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { resizePhoto } from '../../capture/photo';
 import type { Role, User } from '../../domain/types';
 import { db, DEFAULT_SETTINGS } from '../../db/db';
-import { saveAsset, saveSettings } from '../../db/library';
+import { releaseScans, saveAsset, saveSettings } from '../../db/library';
 import { createRecord, trashRecords, updateRecord, ValidationError } from '../../db/repo';
 import { setCurrentUserId } from '../../db/session';
 import { go, useFeedback, useSession } from '../app-state';
@@ -51,7 +51,7 @@ function SettingsHome() {
       <Card>
         <Row icon={Users} label="Benutzer" detail="Profile, Rollen, Wechsel" onClick={() => go('settings/users')} />
         <Row icon={Palette} label="Design und Darstellung" onClick={() => go('settings/display')} />
-        <Row icon={BookOpen} label="Standardwerte" detail="Buchsprache, Originalfotos, Erinnerung" onClick={() => go('settings/defaults')} />
+        <Row icon={BookOpen} label="Standardwerte" detail="Buchsprache, Fotos, Erinnerung" onClick={() => go('settings/defaults')} />
       </Card>
       <Card>
         <Row icon={Database} label="Daten und Sicherung" detail="Sicherung, Abgleich, Import und Export" onClick={() => go('settings/data')} />
@@ -86,7 +86,7 @@ function DefaultsSection() {
       <Card title="Sprache neuer Bücher">
         <Segmented label="Sprache neuer Bücher" value={settings.defaultLanguage} options={[['de', 'Deutsch'], ['en', 'Englisch']]} onChange={(defaultLanguage) => void saveSettings({ defaultLanguage })} />
       </Card>
-      <Card><Toggle label="Originalfotos behalten" hint="Zum Vergleichen beim Korrigieren. Braucht rund 0,5 MB pro Foto." checked={settings.keepScans} onChange={(keepScans) => void saveSettings({ keepScans })} /></Card>
+      <Card><Toggle label="Fotos der Buchseiten behalten" hint="Sonst löscht die App jedes Foto, sobald die Seite fertig überführt ist. Behalten braucht rund 0,6 MB pro Foto." checked={settings.keepPhotos} onChange={(keepPhotos) => void saveSettings({ keepPhotos }).then(releaseScans)} /></Card>
       <Card title="Erinnerung an Datensicherung">
         <Segmented label="Erinnerung" value={String(settings.backupReminderDays)} options={[['7', '7 Tage'], ['14', '14 Tage'], ['30', '30 Tage'], ['0', 'Aus']]} onChange={(v) => void saveSettings({ backupReminderDays: Number(v) })} />
       </Card>
@@ -177,7 +177,8 @@ const HELP = (
       <li>Unscharfe Fotos weist die App sofort zurück. Gewölbte Seiten glättet sie selbst.</li>
       <li>Seitentitel, Seitenzahl und Fussnoten trennt die App vom Lesetext. Der Seitentitel erscheint nur einmal, als Überschrift am Anfang des Kapitels.</li>
       <li>Der Aufbau des Buchs bleibt erhalten: Titel und Untertitel, Einzüge, Abstände, Zitate, Listen, Kästen, fett und kursiv. Stimmt etwas nicht, lässt es sich auf der Seite unter «Aufbau» ändern.</li>
-      <li>Nach einer Verbesserung der App kannst du im Buchmenü «Alle Seiten nochmals lesen» wählen. Neue Fotos sind dafür nicht nötig.</li>
+      <li>Ist eine Seite fertig überführt, löscht die App ihr Foto. Text und Abbildungen bleiben. Seiten unter «prüfen» behalten ihr Foto, bis du sie bestätigst.</li>
+      <li>Ohne Foto lässt sich eine Seite nicht nochmals lesen. Willst du das, schalte unter «Standardwerte» «Fotos der Buchseiten behalten» ein.</li>
       <li>Die Seitenzahl muss im Bild sein. Die Reihenfolge ist egal, die App ordnet nach der Seitenzahl.</li>
       <li>Fehlt eine Seitenzahl zwischen zwei erkannten Seiten, ergänzt die App sie. Unsichere Seiten erscheinen beim Buch unter «prüfen».</li>
       <li>Während der Texterkennung muss die App geöffnet bleiben. Offene Fotos bleiben gespeichert.</li>
