@@ -8,7 +8,7 @@ import { renderSamples, TEXTS } from './sample-pages.mjs';
 const out = 'e2e/output';
 const port = 4179;
 mkdirSync(out, { recursive: true });
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' });
+const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--base', '/ereader/', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' });
 const browser = await chromium.launch({ channel: 'msedge', args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 let failures = 0;
 const check = (name, ok, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'OK  ' : 'FEHL'} ${name}${detail ? ` | ${detail}` : ''}`); };
@@ -31,7 +31,7 @@ try {
   page.on('pageerror', (e) => problems.push(String(e)));
   const external = [];
   page.on('request', (r) => { if (!/^(http:\/\/127\.0\.0\.1|blob:|data:)/.test(r.url())) external.push(r.url()); });
-  const url = `http://127.0.0.1:${port}/`;
+  const url = `http://127.0.0.1:${port}/ereader/`; // wie auf GitHub Pages
   for (let i = 0; i < 40; i++) { try { await page.goto(url); break; } catch { await new Promise((r) => setTimeout(r, 150)); } }
   const shot = (name) => page.screenshot({ path: `${out}/${name}.png` });
   const db = (store) => page.evaluate((name) => new Promise((resolve, reject) => {
