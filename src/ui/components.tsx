@@ -222,12 +222,14 @@ export function Cover({ book, className = '' }: { book: Book; className?: string
 }
 
 /** Öffnet die Dateiauswahl. Auf dem iPhone erscheinen dabei Kamera, Fotos und Dateien. */
-export function pickFiles(accept: string, multiple = false): Promise<File[]> {
+/** `camera` öffnet auf dem iPhone direkt die Kamera-App. */
+export function pickFiles(accept: string, multiple = false, camera = false): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
     input.multiple = multiple;
+    if (camera) input.setAttribute('capture', 'environment');
     input.hidden = true;
     document.body.append(input);
     const finish = (files: File[]) => { input.remove(); resolve(files); };

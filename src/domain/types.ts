@@ -74,6 +74,7 @@ export interface Book extends BaseRecord {
 export type Block =
   | { kind: 'heading'; text: string }
   | { kind: 'paragraph'; text: string }
+  | { kind: 'footnote'; text: string }
   | { kind: 'image'; assetId: Id; alt: string };
 
 export type NumberSource = 'detected' | 'inferred' | 'manual' | 'missing';
@@ -85,6 +86,8 @@ export interface Page extends BaseRecord {
   /** Aus der Bezeichnung abgeleiteter Sortierwert. Null sortiert ans Ende. */
   sortKey: number | null;
   numberSource: NumberSource;
+  /** Seitentitel (Kolumnentitel) des gedruckten Buchs. Er gehört nicht zum Lesetext. */
+  header?: string | null;
   blocks: Block[];
   /** Mittlere Sicherheit der Texterkennung, 0 bis 100. */
   confidence: number;
@@ -193,6 +196,8 @@ export interface Capture {
   blob: Blob;
   status: 'queued' | 'error';
   error: string;
+  /** Auch lesen, wenn das Foto als zu unscharf gilt. */
+  force?: boolean;
   createdAt: Iso;
 }
 

@@ -11,6 +11,19 @@ export interface TextBlock {
 const SUSPENDED = /^(und|oder|bzw\.?|sowie|bis|and|or|to)(\s|$)/;
 const LINE_HYPHEN = /(\p{L})[-\u00ad\u00ac\u2010]$/u;
 
+/** Behebt typische Lesefehler, die in deutschen und englischen Büchern nie richtig sind. */
+export function tidyText(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(/(?<=\d)[ıl|](?=[\d\s.,;:)]|$)|(?<![\p{L}\d])[ıl|](?=\d)/gu, '1')
+    .replace(/ı/g, 'i')
+    .replace(/,,(?=\p{L})/gu, '„')
+    .replace(/\s+([.,;:!?])(?=[\s»“”"’)]|$)/g, '$1')
+    .replace(/([.!?,])\s+»/g, '$1»')
+    .replace(/«\s+(?=\p{L})/gu, '«')
+    .trim();
+}
+
 /** Verbindet zwei Zeilen und löst Silbentrennungen am Zeilenende auf. */
 export function joinLines(left: string, right: string): string {
   const a = left.trimEnd();
@@ -26,6 +39,32 @@ export function joinLines(left: string, right: string): string {
 }
 
 /**
+ * Legt eine Gerade an den Rand des Satzspiegels. Auf Fotos verläuft er oft leicht schräg,
+ * Einzüge und kurze Zeilen dürfen ihn nicht verschieben.
+ */
+function fitEdge(rows: OcrLine[], edge: (l: OcrLine) => number): (l: OcrLine) => number {
+  let used = rows;
+  let slope = 0;
+  let base = median(rows.map(edge));
+  if (rows.length >= 6) {
+    const tolerance = median(rows.map((l) => l.y1 - l.y0)) * 0.35;
+    for (let round = 0; round < 4; round++) {
+      const slopes: number[] = [];
+      for (let i = 0; i < used.length; i++) for (let j = i + 1; j < used.length; j++) {
+        const dy = used[j]!.y0 - used[i]!.y0;
+        if (dy > 0) slopes.push((edge(used[j]!) - edge(used[i]!)) / dy);
+      }
+      slope = Math.max(-0.12, Math.min(0.12, median(slopes)));
+      base = median(used.map((l) => edge(l) - slope * l.y0));
+      const next = rows.filter((l) => edge(l) - slope * l.y0 - base < tolerance);
+      if (next.length < 4) break;
+      used = next;
+    }
+  }
+  return (l) => base + slope * l.y0;
+}
+
+/**
  * Baut aus den Zeilen des Fotos fliessende Absätze. Die Zeilenumbrüche des gedruckten
  * Buchs verschwinden, Absätze und Überschriften bleiben erhalten.
  */
@@ -35,15 +74,16 @@ export function reflow(lines: OcrLine[]): TextBlock[] {
     .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
   if (rows.length === 0) return [];
 
-  const height = median(rows.map((l) => l.y1 - l.y0));
+  const sizeOf = (l: OcrLine) => l.size ?? l.y1 - l.y0;
+  const height = median(rows.map(sizeOf));
   const pitch = median(rows.slice(1).map((l, i) => l.y0 - rows[i]!.y0).filter((d) => d > 0));
-  const left = median(rows.map((l) => l.x0));
-  const right = median(rows.map((l) => l.x1));
-  const width = Math.max(1, right - left);
+  const leftOf = fitEdge(rows, (l) => l.x0);
+  const rightOf = fitEdge(rows, (l) => -l.x1);
+  const width = Math.max(1, median(rows.map((l) => -rightOf(l) - leftOf(l))));
 
   const isHeading = (l: OcrLine) =>
     rows.length > 3 &&
-    l.y1 - l.y0 > height * 1.35 &&
+    sizeOf(l) > height * 1.25 &&
     l.x1 - l.x0 < width * 0.95 &&
     !/[,;]$/.test(l.text.trim());
 
@@ -55,11 +95,12 @@ export function reflow(lines: OcrLine[]): TextBlock[] {
     const last = blocks[blocks.length - 1];
 
     const gap = previous ? line.y0 - previous.y0 : Infinity;
-    const indented = line.x0 - left > height * 0.7 && line.x0 - left < width * 0.25;
-    const previousIndented = previous ? previous.x0 - left > height * 0.7 : false;
+    const inset = line.x0 - leftOf(line);
+    const indented = inset > height * 0.55 && inset < width * 0.25;
+    const previousIndented = previous ? previous.x0 - leftOf(previous) > height * 0.55 && gap < pitch * 0.5 : false;
     const previousEndsShort =
       previous !== undefined &&
-      right - previous.x1 > width * 0.15 &&
+      -rightOf(previous) - previous.x1 > width * 0.15 &&
       /[.!?:"»«”“’)]$/.test(previous.text.trim());
 
     const startsNew =

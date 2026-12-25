@@ -9,12 +9,17 @@ import { findDuplicates, loadPages, needsReview, pageText, STATUS_LABEL, summari
 import { trashRecords, updateMany } from '../../db/repo';
 import { exportBookPdf, exportBooksZip } from '../../io/exports';
 import { go, useFeedback, useSession } from '../app-state';
-import { Button, Card, Cover, Empty, MenuButton, pickFiles, ProgressBar, Screen } from '../components';
+import { Button, Card, Cover, Empty, MenuButton, pickFiles, ProgressBar, Screen, useBlobUrl } from '../components';
 import { formatNumber, plural } from '../format';
 import { BookForm } from './BookForm';
 import { readLabel } from './Library';
 
 export const pageName = (p: Page) => (p.label ? `Seite ${p.label}` : 'Ohne Seitenzahl');
+
+function Photo({ blob }: { blob: Blob }) {
+  const url = useBlobUrl(blob);
+  return url ? <img src={url} alt="Betroffenes Foto" className="h-16 w-12 rounded object-cover" /> : null;
+}
 
 export function BookDetail({ id }: { id: string }) {
   const { user, canEdit } = useSession();
@@ -84,9 +89,10 @@ export function BookDetail({ id }: { id: string }) {
             )}
             {captures.filter((c) => c.status === 'error').map((c) => (
               <div key={c.id} className="flex flex-wrap items-center gap-2 border-t border-line py-2">
+                <Photo blob={c.blob} />
                 <TriangleAlert size={18} className="text-danger" aria-hidden />
                 <span className="min-w-40 flex-1 text-sm">{c.error}</span>
-                <Button onClick={() => void retryCapture(c.id)}>Nochmals</Button>
+                <Button onClick={() => void retryCapture(c.id, true)}>Trotzdem übernehmen</Button>
                 <Button onClick={() => void confirm({ title: 'Foto verwerfen', text: 'Das Foto wird gelöscht und kann nicht wiederhergestellt werden.', action: 'Verwerfen', danger: true }).then(async (ok) => { if (ok) await db.captures.delete(c.id); })}>Verwerfen</Button>
               </div>
             ))}
@@ -94,7 +100,9 @@ export function BookDetail({ id }: { id: string }) {
         )}
 
         {canEdit && duplicates.length > 0 && (
-          <Card title="Doppelt erfasste Seiten">
+          <Card title="Doppelt erfasste Seiten" action={duplicates.length > 1 && (
+            <Button variant="ghost" onClick={() => void run(() => trashRecords('pages', duplicates.flatMap((group) => [...group].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(1).map((p) => p.id)), { undo: 'Ältere Fassungen entfernt' }), 'Ältere Fassungen in den Papierkorb gelegt', { undoable: true })}>Überall neuste behalten</Button>
+          )}>
             {duplicates.map((group) => (
               <div key={group[0]!.id} className="border-t border-line py-3 first:border-0">
                 <p className="mb-2 font-medium">{pageName(group[0]!)}, welche Fassung behalten?</p>

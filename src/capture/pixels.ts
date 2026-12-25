@@ -1,4 +1,5 @@
 import type { OcrLine } from './ocrTypes';
+import { findComponents, measurePitch } from './straighten';
 
 /** Reine Bildberechnungen auf Graustufen, ohne Browser-Abhängigkeit und damit testbar. */
 export interface Gray {
@@ -80,6 +81,39 @@ function paperLevel(img: Gray, tile: number): { values: Float32Array; cols: numb
   return { values, cols, rows };
 }
 
+/**
+ * Entfernt Bildrauschen, wie es bei wenig Licht entsteht. Ruhige Fotos bleiben unverändert,
+ * damit die Buchstabenkanten scharf bleiben.
+ */
+export function denoise(img: Gray): Gray {
+  const { width, height } = img;
+  const soften = (input: Uint8Array) => {
+    const out = Uint8Array.from(input);
+    for (let y = 1; y < height - 1; y++) for (let i = y * width + 1; i < (y + 1) * width - 1; i++) {
+      out[i] = (input[i - width - 1]! + input[i - width + 1]! + input[i + width - 1]! + input[i + width + 1]!
+        + 2 * (input[i - 1]! + input[i + 1]! + input[i - width]! + input[i + width]!) + 4 * input[i]! + 8) >> 4;
+    }
+    return out;
+  };
+  const histogram = new Uint32Array(256);
+  let count = 0;
+  let level = 0;
+  for (let y = 2; y < height - 2; y += 5) for (let x = 2; x < width - 2; x += 5) {
+    const i = y * width + x;
+    const around = (img.data[i - 1]! + img.data[i + 1]! + img.data[i - width]! + img.data[i + width]!) / 4;
+    histogram[Math.min(255, Math.round(Math.abs(img.data[i]! - around) * 4))]!++;
+    level += img.data[i]!;
+    count++;
+  }
+  let middle = 0;
+  for (let seen = 0; seen < count / 2 && middle < 255; middle++) seen += histogram[middle]!;
+  const noise = middle / 4 / Math.max(20, level / Math.max(1, count));
+  if (noise < 0.018) return img;
+  let data = soften(img.data);
+  if (noise > 0.03) data = soften(data);
+  return { data, width, height };
+}
+
 /** Gleicht Schatten und ungleichmässiges Licht aus: Papier wird weiss, Schrift bleibt dunkel. */
 export function normalizeLight(img: Gray): Gray {
   const tile = Math.max(16, Math.round(Math.max(img.width, img.height) / 40));
@@ -99,7 +133,7 @@ export function normalizeLight(img: Gray): Gray {
         (values[y0 * cols + x0]! * (1 - wx) + values[y0 * cols + x1]! * wx) * (1 - wy) +
         (values[y1 * cols + x0]! * (1 - wx) + values[y1 * cols + x1]! * wx) * wy;
       const ratio = img.data[y * img.width + x]! / Math.max(40, level);
-      data[y * img.width + x] = Math.max(0, Math.min(255, (ratio - 0.25) * 340));
+      data[y * img.width + x] = Math.max(0, Math.min(255, (ratio - 0.24) * 365));
     }
   }
   return { data, width: img.width, height: img.height };
@@ -127,39 +161,25 @@ export function findPageBounds(img: Gray): Box | null {
     const score = countLow * (total - countLow) * diff * diff;
     if (score > best) { best = score; threshold = i; }
   }
-  const bright = (x: number, y: number) => img.data[y * img.width + x]! > threshold;
-  const span = (length: number, fraction: (i: number) => number): [number, number] | null => {
-    let from = -1;
-    let bestSpan: [number, number] | null = null;
-    let misses = 0;
-    for (let i = 0; i <= length; i++) {
-      const ok = i < length && fraction(i) > 0.4;
-      if (ok) {
-        if (from < 0) from = i;
-        misses = 0;
-      } else if (from >= 0 && (++misses > length * 0.04 || i === length)) {
-        const to = i - misses + 1;
-        if (!bestSpan || to - from > bestSpan[1] - bestSpan[0]) bestSpan = [from, to];
-        from = -1;
-        misses = 0;
-      }
-    }
-    return bestSpan;
+  // Das Papier ist die grösste helle Fläche. Dunkle Abbildungen darin ändern ihren Umriss nicht.
+  // Bei einer Doppelseite trennt der Falzschatten zwei ähnlich grosse Flächen.
+  const parts = findComponents(Uint8Array.from(img.data, (v) => (v > threshold ? 1 : 0)), img.width, img.height);
+  const largest = Math.max(0, ...parts.map((c) => c.count));
+  if (largest < total * 0.15) return null;
+  const paper = parts.filter((c) => c.count > largest * 0.3).reduce((a, b) => ({
+    x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), count: a.count + b.count,
+  }));
+  // Schmale Ausläufer wie eine Falte im Tischtuch gehören nicht zur Seite.
+  const trim = (from: number, to: number, length: number, bright: (i: number, k: number) => boolean): [number, number] => {
+    const solid = (i: number) => { let n = 0; for (let k = 0; k < length; k++) if (bright(i, k)) n++; return n > length * 0.25; };
+    while (from < to && !solid(from)) from++;
+    while (to > from && !solid(to - 1)) to--;
+    return [from, to];
   };
-  const cols = span(img.width, (x) => {
-    let n = 0;
-    for (let y = 0; y < img.height; y++) if (bright(x, y)) n++;
-    return n / img.height;
-  });
-  const rows = span(img.height, (y) => {
-    let n = 0;
-    for (let x = 0; x < img.width; x++) if (bright(x, y)) n++;
-    return n / img.width;
-  });
-  if (!cols || !rows) return null;
-  const area = ((cols[1] - cols[0]) * (rows[1] - rows[0])) / (img.width * img.height);
-  if (area < 0.35 || area > 0.97) return null;
-  return { x0: cols[0], y0: rows[0], x1: cols[1], y1: rows[1] };
+  const [y0, y1] = trim(paper.y0, paper.y1, img.width, (y, x) => img.data[y * img.width + x]! > threshold);
+  const [x0, x1] = trim(paper.x0, paper.x1, img.height, (x, y) => img.data[y * img.width + x]! > threshold);
+  const area = ((x1 - x0) * (y1 - y0)) / total;
+  return area < 0.35 || area > 0.97 ? null : { x0, y0, x1, y1 };
 }
 
 /** Schätzt die Schräglage in Grad anhand der Schärfe der Zeilenprofile. `img` ist normalisiert. */
@@ -225,76 +245,91 @@ export function findGutter(img: Gray): number | null {
   return best / (2 * half + 1) < average * 0.35 ? Math.round((runStart + runEnd) / 2) : null;
 }
 
-/**
- * Findet Abbildungen: grosse zusammenhängende dunkle Flächen, die keine erkannte Textzeile
- * sind. `img` ist normalisiert und verkleinert, `lines` liegen im selben Massstab.
- */
-export function findIllustrations(img: Gray, lines: OcrLine[]): Box[] {
-  const cell = Math.max(2, Math.round(img.width / 100));
-  const cols = Math.floor(img.width / cell);
-  const rows = Math.floor(img.height / cell);
-  const mask = new Uint8Array(cols * rows);
-  const work = new Uint8Array(img.data);
-  for (const l of lines) {
-    if (l.confidence < 60 || l.text.trim().length < 3) continue;
-    for (let y = Math.max(0, Math.floor(l.y0) - 1); y < Math.min(img.height, l.y1 + 2); y++) {
-      work.fill(255, y * img.width + Math.max(0, Math.floor(l.x0) - 1), y * img.width + Math.min(img.width, Math.ceil(l.x1) + 2));
+/** Helligkeit im Verhältnis zum Papier in weiter Umgebung. Graue Flächen von Bildern bleiben erhalten. */
+export function toneMap(img: Gray): Gray {
+  const tile = Math.max(8, Math.round(img.width / 14));
+  const cols = Math.ceil(img.width / tile);
+  const rows = Math.ceil(img.height / tile);
+  const { values } = paperLevel(img, tile);
+  const wide = new Float32Array(values.length);
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    let level = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      if (x + dx >= 0 && x + dx < cols && y + dy >= 0 && y + dy < rows) level = Math.max(level, values[(y + dy) * cols + x + dx]!);
     }
+    wide[y * cols + x] = level;
   }
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      let dark = 0;
-      for (let y = r * cell; y < (r + 1) * cell; y++) {
-        for (let x = c * cell; x < (c + 1) * cell; x++) if (work[y * img.width + x]! < 200) dark++;
-      }
-      if (dark >= cell * cell * 0.12) mask[r * cols + c] = 1;
-    }
+  const data = new Uint8Array(img.data.length);
+  for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
+    const level = wide[Math.floor(y / tile) * cols + Math.floor(x / tile)]!;
+    data[y * img.width + x] = Math.min(255, (img.data[y * img.width + x]! / Math.max(40, level)) * 255);
   }
-
-  const seen = new Uint8Array(mask.length);
-  const boxes: Box[] = [];
-  const reach = 2;
-  for (let start = 0; start < mask.length; start++) {
-    if (!mask[start] || seen[start]) continue;
-    const stack = [start];
-    seen[start] = 1;
-    let count = 0;
-    let [cx0, cy0, cx1, cy1] = [cols, rows, 0, 0];
-    while (stack.length) {
-      const at = stack.pop()!;
-      const x = at % cols;
-      const y = (at - x) / cols;
-      count++;
-      cx0 = Math.min(cx0, x); cy0 = Math.min(cy0, y); cx1 = Math.max(cx1, x); cy1 = Math.max(cy1, y);
-      for (let dy = -reach; dy <= reach; dy++) {
-        for (let dx = -reach; dx <= reach; dx++) {
-          const nx = x + dx;
-          const ny = y + dy;
-          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-          const next = ny * cols + nx;
-          if (mask[next] && !seen[next]) { seen[next] = 1; stack.push(next); }
-        }
-      }
-    }
-    const w = cx1 - cx0 + 1;
-    const h = cy1 - cy0 + 1;
-    const bigEnough = w >= cols * 0.14 && h >= rows * 0.06 && w * h >= cols * rows * 0.02;
-    // Schmale Streifen am Rand sind Schatten, Buchfalz oder Finger.
-    const atEdge = cx0 <= 1 || cy0 <= 1 || cx1 >= cols - 2 || cy1 >= rows - 2;
-    const strip = w < cols * 0.22 || h < rows * 0.1;
-    if (!bigEnough || (atEdge && strip) || count / (w * h) < 0.22) continue;
-    boxes.push({ x0: cx0 * cell, y0: cy0 * cell, x1: (cx1 + 1) * cell, y1: (cy1 + 1) * cell });
-  }
-  return mergeOverlapping(boxes).sort((a, b) => a.y0 - b.y0);
+  return { data, width: img.width, height: img.height };
 }
 
-function mergeOverlapping(input: Box[]): Box[] {
+/**
+ * Findet Abbildungen nur anhand klarer Merkmale: zusammenhängende Flächen oder Striche über
+ * mehrere Zeilen, ohne den gleichmässigen Zeilenabstand von Text. Unlesbarer Text ist damit
+ * nie eine Abbildung. `tone` stammt aus `toneMap`, `pitch` ist der Zeilenabstand darin.
+ */
+export function findIllustrations(tone: Gray, pitch: number): Box[] {
+  const { width, height } = tone;
+  const maskOf = (limit: number) => Uint8Array.from(tone.data, (v) => (v < limit ? 1 : 0));
+  const atEdge = (b: Box) => b.x0 <= 2 || b.y0 <= 2 || b.x1 >= width - 2 || b.y1 >= height - 2;
+  const strong = findComponents(maskOf(175), width, height).filter((c) => {
+    if (c.y1 - c.y0 < pitch * 1.8 || c.x1 - c.x0 < pitch * 0.8) return false;
+    // Am Rand liegen Falzschatten, Tischfläche und Finger. Randlose Bilder sind breit und hoch.
+    return !atEdge(c) || (c.x1 - c.x0 > width * 0.6 && c.y1 - c.y0 > height * 0.25 && c.count > (c.x1 - c.x0) * (c.y1 - c.y0) * 0.6);
+  });
+  if (strong.length === 0) return [];
+  // Helle Bildteile wie Himmel ergänzen, wenn sie das Gefundene berühren.
+  const pale = findComponents(maskOf(228), width, height).filter((c) => !atEdge(c) && c.y1 - c.y0 >= pitch * 1.8);
+  const touches = (a: Box, b: Box, gap: number) => a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 + gap && b.y0 < a.y1 + gap;
+  const boxes: Box[] = strong.map(({ x0, y0, x1, y1 }) => {
+    const box = { x0, y0, x1, y1 };
+    for (const p of pale) if (touches(box, p, 0)) {
+      box.x0 = Math.min(box.x0, p.x0); box.y0 = Math.min(box.y0, p.y0); box.x1 = Math.max(box.x1, p.x1); box.y1 = Math.max(box.y1, p.y1);
+    }
+    return box;
+  });
+  return mergeOverlapping(boxes, pitch * 0.8).filter((b) => {
+    const w = b.x1 - b.x0;
+    const h = b.y1 - b.y0;
+    if (w < pitch * 3.5 || h < pitch * 2.6) return false;
+    if (h < pitch * 5) return true;
+    const rhythm = measurePitch(tone, b);
+    return !(rhythm && rhythm.strength > 0.35 && Math.abs(rhythm.value - pitch) < pitch * 0.2);
+  }).sort((a, b) => a.y0 - b.y0);
+}
+
+/** Bereiche mit Textspalten nebeneinander, von links nach rechts. `img` ist normalisiert und gerade. */
+export function findColumns(img: Gray, pitch: number): Array<{ x0: number; x1: number; ink: number }> {
+  const mask = Uint8Array.from(img.data, (v) => (v < 150 ? 1 : 0));
+  const count = new Float32Array(img.width);
+  for (const c of findComponents(mask, img.width, img.height)) {
+    const h = c.y1 - c.y0;
+    if (h < pitch * 0.15 || h > pitch * 1.6 || c.x1 - c.x0 > pitch * 14) continue;
+    for (let x = c.x0; x < c.x1; x++) count[x]!++;
+  }
+  const sorted = [...count].sort((a, b) => a - b);
+  const typical = sorted[Math.floor(sorted.length * 0.7)]!;
+  const columns: Array<{ x0: number; x1: number; ink: number }> = [];
+  const gap = pitch * 0.9;
+  for (let x = 0; x < img.width; x++) {
+    if (count[x]! <= typical * 0.12) continue;
+    const last = columns[columns.length - 1];
+    if (last && x - last.x1 <= gap) { last.x1 = x + 1; last.ink += count[x]!; } else columns.push({ x0: x, x1: x + 1, ink: count[x]! });
+  }
+  return columns.filter((c) => c.x1 - c.x0 >= pitch * 1.2);
+}
+
+function mergeOverlapping(input: Box[], gap = 0): Box[] {
   const boxes = [...input];
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i]!;
       const b = boxes[j]!;
-      if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1) {
+      if (a.x0 < b.x1 + gap && b.x0 < a.x1 + gap && a.y0 < b.y1 + gap && b.y0 < a.y1 + gap) {
         boxes[i] = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
         boxes.splice(j, 1);
         i = -1;
@@ -315,64 +350,4 @@ export function dropNoise(lines: OcrLine[], illustrations: Box[]): OcrLine[] {
     const cy = (l.y0 + l.y1) / 2;
     return !illustrations.some((b) => cx > b.x0 && cx < b.x1 && cy > b.y0 && cy < b.y1);
   });
-}
-
-/**
- * Sucht einzelne Zeichengruppen oberhalb und unterhalb des Textes. Die Texterkennung
- * übergeht frei stehende Seitenzahlen oft, darum werden diese Stellen gesondert gelesen.
- * Die äussersten Gruppen kommen zuerst.
- */
-export function findMarginMarks(img: Gray, lines: OcrLine[], illustrations: Box[]): Box[] {
-  const body = lines.filter((l) => l.confidence >= 60 && l.text.trim().length > 2);
-  if (body.length === 0) return [];
-  const heights = body.map((l) => l.y1 - l.y0).sort((a, b) => a - b);
-  const lineHeight = heights[heights.length >> 1]!;
-  const top = Math.min(...body.map((l) => l.y0), ...illustrations.map((b) => b.y0));
-  const bottom = Math.max(...body.map((l) => l.y1), ...illustrations.map((b) => b.y1));
-  const strips: Array<[number, number]> = [[0, Math.floor(top) - 1], [Math.ceil(bottom) + 1, img.height]];
-  const { width } = img;
-  const result: Box[] = [];
-
-  strips.forEach(([from, to], side) => {
-    if (to - from < lineHeight * 0.5) return;
-    const seen = new Uint8Array((to - from) * width);
-    const dark = (x: number, y: number) => img.data[y * width + x]! < 150;
-    const parts: Box[] = [];
-    for (let y = from; y < to; y++) {
-      for (let x = 0; x < width; x++) {
-        if (seen[(y - from) * width + x] || !dark(x, y)) continue;
-        const box: Box = { x0: x, y0: y, x1: x, y1: y };
-        const stack = [[x, y] as const];
-        seen[(y - from) * width + x] = 1;
-        while (stack.length) {
-          const [cx, cy] = stack.pop()!;
-          box.x0 = Math.min(box.x0, cx); box.x1 = Math.max(box.x1, cx);
-          box.y0 = Math.min(box.y0, cy); box.y1 = Math.max(box.y1, cy);
-          for (let ny = Math.max(from, cy - 1); ny <= Math.min(to - 1, cy + 1); ny++) {
-            for (let nx = Math.max(0, cx - 1); nx <= Math.min(width - 1, cx + 1); nx++) {
-              const at = (ny - from) * width + nx;
-              if (!seen[at] && dark(nx, ny)) { seen[at] = 1; stack.push([nx, ny]); }
-            }
-          }
-        }
-        const height = box.y1 - box.y0 + 1;
-        // Berührt etwas den Bildrand, ist es Hintergrund und keine Schrift.
-        const atEdge = box.x0 <= 1 || box.x1 >= width - 2 || box.y0 <= 1 || box.y1 >= img.height - 2;
-        if (!atEdge && height >= lineHeight * 0.25 && height <= lineHeight * 1.6) parts.push(box);
-      }
-    }
-    parts.sort((a, b) => a.y0 - b.y0);
-    const rows: Box[] = [];
-    for (const p of parts) {
-      const row = rows.find((r) => p.y0 < r.y1 && p.y1 > r.y0);
-      if (!row) rows.push({ ...p });
-      else {
-        row.x0 = Math.min(row.x0, p.x0); row.x1 = Math.max(row.x1, p.x1);
-        row.y0 = Math.min(row.y0, p.y0); row.y1 = Math.max(row.y1, p.y1);
-      }
-    }
-    if (side === 1) rows.reverse();
-    result.push(...rows.slice(0, 2));
-  });
-  return result;
 }

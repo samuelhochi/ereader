@@ -100,6 +100,8 @@ dialog[open] { animation: sheet-in 200ms ease-out; }
 .flow { hyphens: auto; -webkit-hyphens: auto; overflow-wrap: break-word; }
 .flow p { margin: 0; text-indent: 1.4em; orphans: 2; widows: 2; }
 .flow h2 + p, .flow figure + p, .flow p.first { text-indent: 0; }
+.flow p.footnote { font-size: 0.78em; line-height: 1.4; text-indent: 0; text-align: left; color: var(--soft); margin: 0.7em 0; padding-top: 0.5em; border-top: 1px solid var(--rule); }
+.flow p.footnote + p.footnote { margin-top: -0.4em; padding-top: 0; border-top: 0; }
 .flow h2 {
   font-size: 1.35em; line-height: 1.25; font-weight: 600; text-align: left; hyphens: manual; -webkit-hyphens: manual;
   margin: 1.4em 0 0.8em; break-after: avoid; break-inside: avoid;

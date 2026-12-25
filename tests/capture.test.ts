@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { OcrLine } from '../src/capture/ocrTypes';
 import { detectPageNumber, labelToSortKey, romanToNumber } from '../src/capture/pageNumber';
-import { continuesAcrossPages, joinLines, reflow } from '../src/capture/reflow';
+import { continuesAcrossPages, joinLines, reflow, tidyText } from '../src/capture/reflow';
+import { mergePasses, replaceNumber } from '../src/capture/passes';
+import { analyzeStructure, sameTitle } from '../src/capture/structure';
 import { comparePages, findGaps, inferMissingNumbers } from '../src/domain/ordering';
 
 const line = (text: string, y: number, extra: Partial<OcrLine> = {}): OcrLine => ({
@@ -39,6 +41,10 @@ describe('Fliesstext', () => {
     expect(joinLines('Nord-', 'Süd-Achse')).toBe('Nord-Süd-Achse');
     expect(joinLines('Haus-', 'und Gartenarbeit')).toBe('Haus- und Gartenarbeit');
   });
+  it('behebt typische Lesefehler', () => {
+    expect(tidyText('«Suchen Sie jemanden? », fragte er , und ging.')).toBe('«Suchen Sie jemanden?», fragte er, und ging.');
+    expect(tidyText('Band ı2, Blatt 7l und 3 l Wasser')).toBe('Band 12, Blatt 71 und 3 l Wasser');
+  });
   it('trennt Absätze am Einzug und erkennt Überschriften', () => {
     const blocks = reflow([
       line('Der Anfang', 100, { y1: 150, x1: 500 }),
@@ -51,6 +57,53 @@ describe('Fliesstext', () => {
   it('erkennt Absätze über den Seitenwechsel', () => {
     expect(continuesAcrossPages('Sie ging in den', 'dunklen Wald.')).toBe(true);
     expect(continuesAcrossPages('Sie ging.', 'Danach kam er.')).toBe(false);
+  });
+});
+
+describe('Aufbau der Seite', () => {
+  const text = [200, 250, 300, 350, 400, 450].map((y) => line('Eine ganz gewöhnliche Zeile des Haupttextes', y));
+  const small = (t: string, y: number) => line(t, y, { y1: y + 23, x1: 700 });
+  it('trennt Seitentitel und Seitenzahl vom Text', () => {
+    const page = analyzeStructure([line('46', 100, { x1: 140 }), line('Das Haus des Uhrmachers', 102, { x0: 350, x1: 650 }), ...text], 50);
+    expect(page).toMatchObject({ header: 'Das Haus des Uhrmachers', number: { label: '46' }, footnotes: [] });
+    expect(page.body).toHaveLength(6);
+  });
+  it('erkennt den Seitentitel auch bei der Zahl am Seitenfuss', () => {
+    const page = analyzeStructure([line('Erster Teil', 100, { x0: 400, x1: 600 }), ...text, line('47', 700, { x0: 480, x1: 520 })], 50);
+    expect(page).toMatchObject({ header: 'Erster Teil', number: { label: '47' } });
+  });
+  it('liest «Erster Teil 53» mit weitem Abstand als Titel und Seitenzahl', () => {
+    expect(analyzeStructure([line('Erster Teil  53', 100), ...text], 50)).toMatchObject({ header: 'Erster Teil', number: { label: '53' } });
+  });
+  it('lässt eine Textzeile am Seitenanfang im Text', () => {
+    const page = analyzeStructure([line('und ging.', 150, { x1: 250 }), ...text], 50);
+    expect(page.header).toBeNull();
+    expect(page.body).toHaveLength(7);
+  });
+  it('erkennt bekannte Seitentitel trotz Lesefehler', () => {
+    expect(sameTitle('Das Haus des Uhrmachers', 'Das Hans des Uhrmachcrs')).toBe(true);
+    expect(sameTitle('Erster Teil', 'Zweiter Teil')).toBe(false);
+  });
+  it('sammelt Fussnoten und verbindet ihre Zeilen', () => {
+    const page = analyzeStructure([...text, small('1 Vgl. dazu die Angaben im Stadt-', 600), small('archiv, Band 12.', 635), small('2 Nur einmal erwähnt.', 670), line('47', 760, { x0: 480, x1: 520 })], 50);
+    expect(page.footnotes).toEqual(['1 Vgl. dazu die Angaben im Stadtarchiv, Band 12.', '2 Nur einmal erwähnt.']);
+    expect(page.body).toHaveLength(6);
+  });
+  it('hält einen Satz mit Zahl am Anfang nicht für eine Fussnote', () => {
+    expect(analyzeStructure([...text, line('12 Männer standen vor der Tür und warteten', 500)], 50).footnotes).toEqual([]);
+  });
+});
+
+describe('Lesedurchgänge', () => {
+  it('nimmt je Zeile die sicherere Lesung und ergänzt fehlende', () => {
+    const merged = mergePasses([line('Dcr Zug', 100, { confidence: 60 }), line('hielt an', 150)], [line('Der Zug', 101, { confidence: 93 }), line('im Regen', 200)]);
+    expect(merged.map((l) => l.text)).toEqual(['Der Zug', 'hielt an', 'im Regen']);
+  });
+  it('ersetzt eine Seitenzahl nie durch eine kürzere', () => {
+    const lines = [line('Erster Teil  13', 100), line('47', 700, { x0: 480, x1: 520 })];
+    replaceNumber(lines, { x0: 850, x1: 900, y0: 100, y1: 130 }, '113', 95);
+    replaceNumber(lines, { x0: 480, x1: 520, y0: 700, y1: 730 }, '4', 95);
+    expect(lines.map((l) => l.text)).toEqual(['Erster Teil  113', '47']);
   });
 });
 

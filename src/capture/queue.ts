@@ -1,7 +1,7 @@
 import { inferMissingNumbers } from '../domain/ordering';
 import type { Block, Capture, NumberSource } from '../domain/types';
 import { db, nowIso, uuid } from '../db/db';
-import { saveAsset } from '../db/library';
+import { loadPages, saveAsset } from '../db/library';
 import { createRecord, updateRecord } from '../db/repo';
 import { getCurrentUserId } from '../db/session';
 import { releaseOcr } from './ocr';
@@ -12,14 +12,14 @@ import { recognizePhoto, resizePhoto } from './photo';
  * geht nichts verloren: Beim nächsten Start läuft die Warteschlange weiter.
  */
 export async function enqueue(
-  bookId: string, seriesId: string, layout: Capture['layout'], photos: Blob[],
+  bookId: string, seriesId: string, layout: Capture['layout'], photos: Blob[], force = false,
 ): Promise<void> {
   const userId = getCurrentUserId();
   if (!userId) return;
   const start = (await db.captures.where('bookId').equals(bookId).count()) + Date.now();
   await db.captures.bulkAdd(photos.map((blob, i) => ({
     id: uuid(), bookId, userId, seriesId, seq: start + i, layout, blob,
-    status: 'queued' as const, error: '', createdAt: nowIso(),
+    status: 'queued' as const, error: '', force, createdAt: nowIso(),
   })));
   void processQueue();
 }
@@ -62,8 +62,8 @@ export async function processQueue(): Promise<void> {
   }
 }
 
-export async function retryCapture(id: string): Promise<void> {
-  await db.captures.update(id, { status: 'queued', error: '' });
+export async function retryCapture(id: string, force = false): Promise<void> {
+  await db.captures.update(id, { status: 'queued', error: '', force });
   void processQueue();
 }
 
@@ -75,9 +75,11 @@ async function processCapture(capture: Capture): Promise<void> {
     .filter((p) => !p.deletedAt).sort((a, b) => a.seq - b.seq);
   const previous = series[series.length - 1]?.sortKey ?? null;
 
+  // Bekannte Seitentitel helfen, denselben Titel auf weiteren Seiten sicher zu erkennen.
+  const headers = [...new Set((await loadPages(book.id)).flatMap((p) => (p.header ? [p.header] : [])))];
   const recognized = await recognizePhoto(capture.blob, capture.layout, book.language, {
-    totalPages: book.totalPages, previous,
-  });
+    totalPages: book.totalPages, previous, headers,
+  }, capture.force);
   const scan = user?.settings.keepScans === false ? null : await resizePhoto(capture.blob, 1800, 0.7);
   const scanAssetId = scan ? await saveAsset(scan, 'scan', book.id) : null;
 
@@ -89,14 +91,14 @@ async function processCapture(capture: Capture): Promise<void> {
       } else blocks.push(block);
     }
     if (blocks.length === 0 && recognized.length > 1) continue;
-    if (blocks.length === 0) throw new Error('Auf diesem Foto wurde kein Text gefunden. Bitte näher und bei gutem Licht fotografieren.');
+    if (blocks.length === 0) throw new Error('Auf diesem Foto wurde kein Text gefunden. Bitte nochmals fotografieren. Ist es eine reine Bildseite, übernimm sie trotzdem.');
     const certain = result.number !== null && result.number.certainty >= 0.6;
     const numberSource: NumberSource = result.number ? 'detected' : 'missing';
     await createRecord('pages', {
       bookId: book.id, label: result.number?.label ?? null, sortKey: result.number?.sortKey ?? null,
-      numberSource, blocks, confidence: result.confidence,
+      numberSource, header: result.header, blocks, confidence: result.confidence,
       // Sicher erkannte Seiten sind sofort lesbar, unsichere landen in der Prüfliste.
-      reviewed: certain && result.confidence >= 75,
+      reviewed: certain && result.confidence >= 85,
       seriesId: capture.seriesId, seq: capture.seq + index / 10, scanAssetId,
     });
   }

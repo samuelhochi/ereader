@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDown, ArrowUp, Eye, Heading, ImagePlus, Plus, Text, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, ImagePlus, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { resizePhoto } from '../../capture/photo';
 import { labelToSortKey } from '../../capture/pageNumber';
@@ -10,6 +10,9 @@ import { trashRecords, updateRecord } from '../../db/repo';
 import { go, useFeedback, useSession } from '../app-state';
 import { AssetImage, Button, Empty, Field, IconButton, MenuButton, pickFiles, Screen, Sheet } from '../components';
 import { pageName } from './BookDetail';
+
+type TextKind = Exclude<Block['kind'], 'image'>;
+const KIND_LABEL: Record<TextKind, string> = { paragraph: 'Absatz', heading: 'Überschrift', footnote: 'Fussnote' };
 
 export function PageEditor({ id }: { id: string }) {
   const page = useLiveQuery(async () => (await db.pages.get(id)) ?? null, [id]);
@@ -22,9 +25,10 @@ function Editor({ page }: { page: Page }) {
   const { run, confirm } = useFeedback();
   const { canEdit } = useSession();
   const [label, setLabel] = useState(page.label ?? '');
+  const [header, setHeader] = useState(page.header ?? '');
   const [blocks, setBlocks] = useState<Block[]>(page.blocks);
   const [scan, setScan] = useState(false);
-  const dirty = label !== (page.label ?? '') || JSON.stringify(blocks) !== JSON.stringify(page.blocks);
+  const dirty = label !== (page.label ?? '') || header !== (page.header ?? '') || JSON.stringify(blocks) !== JSON.stringify(page.blocks);
   const sortKey = label.trim() ? labelToSortKey(label) : null;
   const invalid = label.trim() !== '' && sortKey === null;
 
@@ -49,7 +53,7 @@ function Editor({ page }: { page: Page }) {
   const save = () => run(async () => {
     const cleaned = blocks.filter((b) => b.kind === 'image' || b.text.trim() !== '');
     await updateRecord('pages', page.id, {
-      label: label.trim() || null, sortKey, blocks: cleaned, reviewed: true,
+      label: label.trim() || null, sortKey, header: header.trim() || null, blocks: cleaned, reviewed: true,
       numberSource: label.trim() === (page.label ?? '') ? page.numberSource : label.trim() ? 'manual' : 'missing',
     }, { undo: 'Seite bearbeitet' });
     const next = (await loadPages(page.bookId)).find((p) => p.id !== page.id && needsReview(p));
@@ -84,14 +88,18 @@ function Editor({ page }: { page: Page }) {
         <input className="field max-w-40" value={label} aria-invalid={invalid} maxLength={12} onChange={(e) => setLabel(e.target.value)} />
         {invalid && <span role="alert" className="mt-1 block text-sm text-danger">Bitte gib eine Zahl von 1 bis 9999 oder eine römische Zahl ein.</span>}
       </Field>
+      <Field label="Seitentitel" hint="Steht im Buch über dem Text und nennt oft das Kapitel. Erscheint im Inhalt, nicht im Lesetext.">
+        <input className="field" value={header} maxLength={120} onChange={(e) => setHeader(e.target.value)} />
+      </Field>
 
       {blocks.map((block, i) => (
         <div key={i} className="mb-4 rounded-xl border border-line p-3">
           <div className="mb-1 flex items-center text-muted">
-            <span className="mr-auto text-sm">{block.kind === 'image' ? 'Abbildung' : block.kind === 'heading' ? 'Überschrift' : 'Absatz'}</span>
-            {block.kind !== 'image' && (
-              <IconButton size={18} icon={block.kind === 'heading' ? Text : Heading} label={block.kind === 'heading' ? 'In Absatz umwandeln' : 'In Überschrift umwandeln'}
-                onClick={() => setBlocks((l) => l.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, kind: b.kind === 'heading' ? 'paragraph' : 'heading' } : b)))} />
+            {block.kind === 'image' ? <span className="mr-auto text-sm">Abbildung</span> : (
+              <select aria-label="Art des Textes" className="mr-auto min-h-11 bg-transparent text-sm" value={block.kind}
+                onChange={(e) => { const kind = e.target.value as TextKind; setBlocks((l) => l.map((b, k) => (k === i && b.kind !== 'image' ? { ...b, kind } : b))); }}>
+                {(Object.keys(KIND_LABEL) as TextKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+              </select>
             )}
             <IconButton size={18} icon={ArrowUp} label="Nach oben" disabled={i === 0} onClick={() => move(i, -1)} />
             <IconButton size={18} icon={ArrowDown} label="Nach unten" disabled={i === blocks.length - 1} onClick={() => move(i, 1)} />
@@ -103,7 +111,7 @@ function Editor({ page }: { page: Page }) {
               <input className="field" aria-label="Bildbeschreibung" value={block.alt} onChange={(e) => setText(i, e.target.value)} />
             </>
           ) : (
-            <textarea className="field field-sizing-content leading-relaxed" lang="de" aria-label={block.kind === 'heading' ? 'Überschrift' : 'Absatz'} rows={2} value={block.text} onChange={(e) => setText(i, e.target.value)} />
+            <textarea className="field field-sizing-content leading-relaxed" lang="de" aria-label={KIND_LABEL[block.kind]} rows={2} value={block.text} onChange={(e) => setText(i, e.target.value)} />
           )}
         </div>
       ))}

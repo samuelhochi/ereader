@@ -1,24 +1,43 @@
 import type { BookLanguage, Capture } from '../domain/types';
 import { recognizeLines, recognizeStrip } from './ocr';
 import type { OcrLine } from './ocrTypes';
-import { detectPageNumber, type PageNumberHints, type PageNumberResult } from './pageNumber';
+import type { PageNumberResult } from './pageNumber';
+import { dropOutside, findUnread, mergePasses, outerRows, replaceNumber } from './passes';
 import {
-  dropNoise, estimateSkew, findGutter, findIllustrations, findMarginMarks, findPageBounds, normalizeLight,
-  shrink, toGray, type Box, type Gray,
+  denoise, dropNoise, estimateSkew, findColumns, findGutter, findIllustrations, findPageBounds, normalizeLight,
+  shrink, toGray, toneMap, type Box, type Gray,
 } from './pixels';
-import { reflow } from './reflow';
+import { reflow, tidyText } from './reflow';
+import {
+  measureBend, measureBlur, measurePitch, resampleColor, resampleGray, sharpen, textOnly, type Mapping,
+} from './straighten';
+import { analyzeStructure, type StructureHints } from './structure';
 
-/** Längste Kante für die Texterkennung. Entspricht bei Buchseiten rund 300 dpi. */
-const MAX_EDGE = 2600;
+/** Längste Kante eines Fotos. Mehr braucht die Texterkennung nicht, und Safari begrenzt den Speicher. */
+const MAX_EDGE = 3600;
+/** Zeilenabstand, bei dem Buchschrift am besten gelesen wird. */
+const PITCH = 58;
+/** Breite, in der Zeilen, Wölbung und Abbildungen gesucht werden. */
+const OVERVIEW = 800;
+/** Ab dieser Kantenbreite im Verhältnis zum Zeilenabstand sind Buchstaben nicht mehr unterscheidbar. */
+export const BLUR_LIMIT = 0.2;
+
+/** So regelmässig müssen sich Zeilen wiederholen, damit ein Foto als Textseite gilt. */
+const TEXT_RHYTHM = 0.12;
+
+export class BlurryPhotoError extends Error {
+  constructor() { super('Dieses Foto ist zu unscharf zum Lesen. Bitte fotografiere die Seite nochmals.'); }
+}
 
 type Canvas = HTMLCanvasElement;
 
 export type RecognizedBlock =
-  | { kind: 'heading' | 'paragraph'; text: string }
+  | { kind: 'heading' | 'paragraph' | 'footnote'; text: string }
   | { kind: 'image'; blob: Blob; alt: string };
 
 export interface RecognizedPage {
   number: PageNumberResult | null;
+  header: string | null;
   blocks: RecognizedBlock[];
   confidence: number;
 }
@@ -75,9 +94,9 @@ function crop(source: Canvas, box: Box): Canvas {
   return canvas;
 }
 
-function rotate(source: Canvas, degrees: number): Canvas {
+function rotate(source: Canvas, degrees: number, paper: number): Canvas {
   const { canvas, context } = makeCanvas(source.width, source.height);
-  context.fillStyle = '#fff';
+  context.fillStyle = `rgb(${paper} ${paper} ${paper})`;
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.translate(canvas.width / 2, canvas.height / 2);
   context.rotate((degrees * Math.PI) / 180);
@@ -96,111 +115,216 @@ function grayToCanvas(gray: Gray): Canvas {
   return canvas;
 }
 
-/** Ausschnitt auf gut lesbare Zeichenhöhe gebracht, mit weissem Rand. */
-async function enlarge(source: Canvas, box: Box): Promise<Blob> {
-  const height = box.y1 - box.y0;
-  const scale = Math.min(4, Math.max(1, 48 / height));
-  const pad = 30;
-  const { canvas, context } = makeCanvas((box.x1 - box.x0) * scale + pad * 2, height * scale + pad * 2);
+/** Ausschnitt mit einer Zeile, vergrössert und mit weissem Rand. */
+async function cutStrip(source: Canvas, box: Box, zoom: number): Promise<Blob> {
+  const pad = 24;
+  const [w, h] = [box.x1 - box.x0, box.y1 - box.y0];
+  const { canvas, context } = makeCanvas(w * zoom + pad * 2, h * zoom + pad * 2);
   context.fillStyle = '#fff';
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(source, box.x0, box.y0, box.x1 - box.x0, height, pad, pad, (box.x1 - box.x0) * scale, height * scale);
+  context.drawImage(source, box.x0, box.y0, w, h, pad, pad, w * zoom, h * zoom);
   const blob = await canvasToBlob(canvas, 'image/png');
   release(canvas);
   return blob;
 }
 
-const shrinkFactor = (c: Canvas) => Math.max(1, Math.floor(c.width / 500));
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const overviewFactor = (width: number) => Math.max(1, Math.round(width / OVERVIEW));
 
-/** Zuschneiden und, falls nötig, Doppelseite trennen. */
+/** Schneidet die Buchseite aus, richtet sie grob gerade und trennt Doppelseiten und Nachbarseiten ab. */
 function preparePages(photo: Canvas, layout: Capture['layout']): Canvas[] {
-  const factor = shrinkFactor(photo);
-  const small = shrink(readGray(photo), factor);
-  const bounds = findPageBounds(small);
-  const page = bounds
-    ? crop(photo, { x0: bounds.x0 * factor, y0: bounds.y0 * factor, x1: bounds.x1 * factor, y1: bounds.y1 * factor })
-    : photo;
-  if (page !== photo) release(photo);
-  if (layout === 'single' || (layout === 'auto' && page.width < page.height * 1.15)) return [page];
+  const boundsFactor = Math.max(1, Math.floor(photo.width / 500));
+  const bounds = findPageBounds(shrink(readGray(photo), boundsFactor));
+  let page = photo;
+  if (bounds) {
+    page = crop(photo, { x0: bounds.x0 * boundsFactor, y0: bounds.y0 * boundsFactor, x1: bounds.x1 * boundsFactor, y1: bounds.y1 * boundsFactor });
+    release(photo);
+  }
+  const factor = overviewFactor(page.width);
+  const raw = shrink(readGray(page), factor);
+  let small = textOnly(normalizeLight(raw));
+  const angle = estimateSkew(small);
+  if (Math.abs(angle) >= 0.3) {
+    const straight = rotate(page, -angle, [...raw.data].sort((a, b) => a - b)[Math.floor(raw.data.length * 0.6)]!);
+    release(page);
+    page = straight;
+    small = textOnly(normalizeLight(shrink(readGray(page), factor)));
+  }
 
-  const pageFactor = shrinkFactor(page);
-  const gutter = findGutter(normalizeLight(shrink(readGray(page), pageFactor)));
-  if (gutter === null && layout === 'auto') return [page];
-  const middle = gutter === null ? page.width / 2 : gutter * pageFactor;
-  const halves = [
-    crop(page, { x0: 0, y0: 0, x1: middle, y1: page.height }),
-    crop(page, { x0: middle, y0: 0, x1: page.width, y1: page.height }),
-  ];
+  const pitch = measurePitch(small);
+  const columns = pitch ? findColumns(small, pitch.value) : [];
+  const widest = Math.max(0, ...columns.map((c) => c.x1 - c.x0));
+  // Zwei ähnlich breite Textspalten nebeneinander sind eine Doppelseite, ausser im Hochformat.
+  const wide = columns.filter((c) => c.x1 - c.x0 > widest * 0.6);
+  let cuts: Array<[number, number]> = [[0, small.width]];
+  const between = (i: number, j: number) => (columns[i]!.x1 + columns[j]!.x0) / 2;
+  const spread = layout === 'double' || (layout === 'auto' && page.width > page.height * 1.1);
+  if (spread && wide.length === 2) {
+    const [l, r] = wide.map((c) => columns.indexOf(c)) as [number, number];
+    const middle = (columns[l]!.x1 + columns[r]!.x0) / 2;
+    cuts = [[l > 0 ? between(l - 1, l) : 0, middle], [middle, r < columns.length - 1 ? between(r, r + 1) : small.width]];
+  } else if (spread) {
+    const gutter = findGutter(small) ?? (layout === 'double' ? small.width / 2 : null);
+    if (gutter !== null) cuts = [[0, gutter], [gutter, small.width]];
+  } else if (wide.length === 1) {
+    // Angeschnittene Nachbarseite: schmaler Text, der bis an den Bildrand reicht.
+    const main = columns.indexOf(wide[0]!);
+    const left = main > 0 && columns[0]!.x0 < small.width * 0.05 ? between(main - 1, main) : 0;
+    const right = main < columns.length - 1 && columns[columns.length - 1]!.x1 > small.width * 0.95 ? between(main, main + 1) : small.width;
+    cuts = [[left, right]];
+  }
+  if (cuts.length === 1 && cuts[0]![0] === 0 && cuts[0]![1] === small.width) return [page];
+  const parts = cuts.map(([from, to]) => crop(page, { x0: from * factor, y0: 0, x1: to * factor, y1: page.height }));
   release(page);
-  return halves;
+  return parts;
 }
 
-async function recognizeOne(input: Canvas, language: BookLanguage, hints: PageNumberHints): Promise<RecognizedPage> {
-  let page = input;
-  const factor = shrinkFactor(page);
-  const angle = estimateSkew(normalizeLight(shrink(readGray(page), factor)));
-  if (angle !== 0) {
-    page = rotate(input, -angle);
-    release(input);
-  }
+const reliability = (lines: OcrLine[]) => {
+  const characters = lines.reduce((s, l) => s + l.text.length, 0);
+  return characters ? lines.reduce((s, l) => s + l.confidence * l.text.length, 0) / characters : 0;
+};
+
+async function recognizeOne(input: Canvas, language: BookLanguage, hints: StructureHints, force: boolean): Promise<RecognizedPage> {
+  const { width, height } = input;
+  const pixels = { data: input.getContext('2d')!.getImageData(0, 0, width, height).data, width, height };
+  const gray = denoise(toGray(pixels.data, width, height));
+  const factor = overviewFactor(width);
+  const rough = shrink(gray, factor);
+  const angle = estimateSkew(textOnly(normalizeLight(rough)), 4);
+  const upright: Mapping = { width: rough.width, height: rough.height, step: 1, angle, bend: null };
+  const overview = textOnly(resampleGray(normalizeLight(rough), upright));
   await pause();
 
-  const normalized = normalizeLight(readGray(page));
-  const clean = grayToCanvas(normalized);
-  const lines = await recognizeLines(await canvasToBlob(clean, 'image/png'), language);
+  // Zeilen über die Wölbung verfolgen und die Seite glätten.
+  const rhythm = measurePitch(overview);
+  const pitch = rhythm && rhythm.strength >= TEXT_RHYTHM ? rhythm.value : null;
+  const bend = pitch ? measureBend(overview, pitch) : null;
+  await pause();
+  const scale = pitch ? Math.min(2.6, Math.max(0.5, PITCH / (pitch * factor))) : 1;
+  const map: Mapping = { width: Math.round(width * scale), height: Math.round(height * scale), step: 1 / scale, angle, bend };
+  const clean = resampleGray(normalizeLight(gray), map);
+  await pause();
+  const blur = measureBlur(clean, PITCH);
+  if (!force && pitch && blur !== null && blur > BLUR_LIMIT) throw new BlurryPhotoError();
 
-  const scaleLine = (l: OcrLine): OcrLine => ({
-    ...l, x0: l.x0 / factor, x1: l.x1 / factor, y0: l.y0 / factor, y1: l.y1 / factor,
-  });
-  const small = shrink(normalized, factor);
-  const smallLines = lines.map(scaleLine);
-  const smallRegions = findIllustrations(small, smallLines);
-  const regions = smallRegions.map((b) => ({
-    x0: Math.max(0, b.x0 * factor - 2), y0: Math.max(0, b.y0 * factor - 2),
-    x1: Math.min(page.width, b.x1 * factor + 2), y1: Math.min(page.height, b.y1 * factor + 2),
+  const tone = toneMap(resampleGray(rough, { ...upright, bend }));
+  const ratio = clean.width / tone.width;
+  let regions = (pitch ? findIllustrations(tone, pitch) : []).map((b) => ({
+    x0: Math.max(0, b.x0 * ratio - 3), y0: Math.max(0, b.y0 * ratio - 3),
+    x1: Math.min(clean.width, b.x1 * ratio + 3), y1: Math.min(clean.height, b.y1 * ratio + 3),
   }));
-  const kept = dropNoise(lines, regions);
-  let number = detectPageNumber(kept, hints);
-  if (!number) {
-    for (const mark of findMarginMarks(small, dropNoise(smallLines, smallRegions), smallRegions)) {
-      const box = { x0: mark.x0 * factor, y0: mark.y0 * factor, x1: (mark.x1 + 1) * factor, y1: (mark.y1 + 1) * factor };
-      const found = await recognizeStrip(await enlarge(clean, box), language);
-      // Als eigene Zeile an der Fundstelle, damit dieselben Regeln wie sonst gelten.
-      kept.push({ ...box, ...found });
-      number = found.text ? detectPageNumber(kept, hints) : null;
-      if (number) break;
-      kept.pop();
+
+  // Erster Durchgang mit der ganzen Seite. Wo sicherer Text steht, ist keine Abbildung.
+  const page = grayToCanvas(clean);
+  const first = await recognizeLines(await canvasToBlob(page, 'image/png'), language);
+  regions = regions.filter((r) => {
+    const inside = first.filter((l) => l.confidence > 70 && l.text.length > 12 && (l.y0 + l.y1) / 2 > r.y0 && (l.y0 + l.y1) / 2 < r.y1 && l.x0 < r.x1 && l.x1 > r.x0);
+    return inside.reduce((s, l) => s + l.y1 - l.y0, 0) < (r.y1 - r.y0) * 0.3;
+  });
+
+  // Zweiter Durchgang mit geschärften Buchstaben und ausgeblendeten Abbildungen.
+  const crisp = grayToCanvas(sharpen(clean, PITCH * Math.max(0.05, Math.min(0.14, (blur ?? 0.1) * 0.6)), 1.6));
+  for (const canvas of [page, crisp]) {
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#fff';
+    for (const r of regions) context.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+  }
+  const second = await recognizeLines(await canvasToBlob(crisp, 'image/png'), language, regions.length ? 'auto' : 'block');
+  let lines = mergePasses(dropNoise(first, regions), dropNoise(second, regions));
+
+  // Unsichere Zeilen einzeln und vergrössert nochmals lesen.
+  const reread = async (box: Box, short: boolean) => {
+    const area = { x0: Math.max(0, box.x0 - 12), x1: Math.min(clean.width, box.x1 + 12), y0: Math.max(0, box.y0 - 7), y1: Math.min(clean.height, box.y1 + 7) };
+    let best = { text: '', confidence: 0 };
+    for (const [source, zoom] of [[crisp, 1], [page, 1.5]] as const) {
+      const found = await recognizeStrip(await cutStrip(source, area, zoom), language, !short ? 'line' : box.x1 - box.x0 > PITCH * 0.5 ? 'word' : 'character');
+      if (found.confidence > best.confidence) best = found;
+      if (best.confidence >= 90) break;
+    }
+    return best;
+  };
+  const search = Math.max(1, Math.round(PITCH / 24));
+  const small = shrink(clean, search);
+  const doubtful = lines.filter((l) => l.confidence < 84).sort((a, b) => a.confidence - b.confidence).slice(0, 24);
+  for (const line of doubtful) {
+    const found = await reread(line, line.text.length < 6);
+    if (found.confidence > line.confidence && found.text.length >= line.text.length * 0.6) Object.assign(line, found);
+  }
+  // Übergangene Stellen nachholen: ganze Zeilen und frei stehende Seitenzahlen.
+  const scaled = <T extends Box>(b: T, by: number): T => ({ ...b, x0: b.x0 * by, y0: b.y0 * by, x1: b.x1 * by, y1: b.y1 * by });
+  for (const mark of findUnread(small, lines.map((l) => scaled(l, 1 / search)), regions.map((r) => scaled(r, 1 / search)), PITCH / search)) {
+    const box = scaled(mark, search);
+    const short = box.x1 - box.x0 < PITCH * 3;
+    const found = await reread(box, short);
+    if (found.confidence >= (/^\W*\d{1,4}\W*$/.test(found.text) ? 72 : short ? 80 : 60) && /[\p{L}\d]/u.test(found.text)) lines.push({ ...box, ...found });
+  }
+  // Die Seitenzahl entscheidet über die Reihenfolge, darum wird sie für sich allein nochmals gelesen.
+  for (const row of outerRows(lines, PITCH)) {
+    const whole = { ...row, x0: 0, x1: clean.width };
+    const groups = findUnread(small, [], regions.map((r) => scaled(r, 1 / search)), PITCH / search, scaled(whole, 1 / search)).map((g) => scaled(g, search));
+    const ends = groups.sort((a, b) => a.x0 - b.x0).filter((g, i) => (i === 0 || i === groups.length - 1) && g.x1 - g.x0 < PITCH * 2.2);
+    for (const end of ends) {
+      const found = await reread(end, true);
+      const digits = found.text.replace(/\W/g, '');
+      if (/^\d{1,4}$/.test(digits) && found.confidence >= 60) replaceNumber(lines, end, digits, found.confidence);
     }
   }
-  release(clean);
-  const body = number ? kept.filter((_, i) => i !== number.lineIndex) : kept;
-
-  const placed: Array<{ y: number; block: RecognizedBlock }> = reflow(body)
-    .map(({ y, kind, text }) => ({ y, block: { kind, text } }));
-  for (const region of regions) {
-    const cut = crop(page, region);
-    placed.push({ y: region.y0, block: { kind: 'image', blob: await canvasToBlob(cut), alt: 'Abbildung aus dem Buch' } });
-    release(cut);
-  }
   release(page);
-  placed.sort((a, b) => a.y - b.y);
+  release(crisp);
+  lines = dropOutside(dropNoise(lines, regions), PITCH);
 
-  const characters = body.reduce((s, l) => s + l.text.length, 0);
-  const confidence = characters
-    ? body.reduce((s, l) => s + l.confidence * l.text.length, 0) / characters
-    : 0;
-  return { number, blocks: placed.map((p) => p.block), confidence: Math.round(confidence) };
+  const structure = analyzeStructure(lines, PITCH, hints);
+  const { header, number, footnotes } = structure;
+  const confidence = reliability(structure.body);
+  // Ein paar unsichere Zeichen sind kein Text, sondern Muster in einem Bild.
+  const readable = confidence >= 62 || structure.body.reduce((s, l) => s + l.text.length, 0) >= 15;
+  const body = readable ? structure.body : [];
+  if (!force && body.length > 0 && regions.length === 0 && confidence < 62) throw new BlurryPhotoError();
+
+  const placed: Array<{ y: number; block: RecognizedBlock }> = reflow(body).map(({ y, kind, text }) => ({ y, block: { kind, text: tidyText(text) } }));
+  for (const region of regions) {
+    const cut = resampleColor(pixels, map, region);
+    const { canvas, context } = makeCanvas(cut.width, cut.height);
+    context.putImageData(new ImageData(cut.data, cut.width, cut.height), 0, 0);
+    placed.push({ y: region.y0, block: { kind: 'image', blob: await canvasToBlob(canvas), alt: 'Abbildung aus dem Buch' } });
+    release(canvas);
+  }
+  if (force && placed.length === 0 && footnotes.length === 0) {
+    // Ausdrücklich übernommen, obwohl kein Text da ist: Die ganze Seite ist ein Bild.
+    placed.push({ y: 0, block: { kind: 'image', blob: await canvasToBlob(crop(input, { x0: 0, y0: 0, x1: width, y1: height })), alt: 'Bildseite aus dem Buch' } });
+  }
+  release(input);
+  placed.sort((a, b) => a.y - b.y);
+  const blocks = [...placed.map((p) => p.block), ...footnotes.map((text) => ({ kind: 'footnote' as const, text: tidyText(text) }))];
+  return { number, header: header && tidyText(header), blocks, confidence: Math.round(confidence) };
 }
 
+/**
+ * Schnelle Prüfung gleich nach der Aufnahme. `null` heisst, dass kein Text zu messen war,
+ * etwa bei einer Bildseite.
+ */
+export async function isBlurry(blob: Blob): Promise<boolean | null> {
+  const canvas = await loadCanvas(blob, 2600);
+  const gray = denoise(readGray(canvas));
+  release(canvas);
+  const factor = overviewFactor(gray.width);
+  const small = textOnly(normalizeLight(shrink(gray, factor)));
+  const angle = estimateSkew(small);
+  const pitch = measurePitch(resampleGray(small, { width: small.width, height: small.height, step: 1, angle, bend: null }));
+  if (!pitch || pitch.strength < TEXT_RHYTHM) return null;
+  const blur = measureBlur(normalizeLight(gray), pitch.value * factor);
+  return blur === null ? null : blur > BLUR_LIMIT;
+}
+
+/** `force` liest auch Fotos, die als zu unscharf gelten. */
 export async function recognizePhoto(
-  blob: Blob, layout: Capture['layout'], language: BookLanguage, hints: PageNumberHints,
+  blob: Blob, layout: Capture['layout'], language: BookLanguage, hints: StructureHints, force = false,
 ): Promise<RecognizedPage[]> {
-  const pages = preparePages(await loadCanvas(blob, layout === 'single' ? MAX_EDGE : MAX_EDGE * 1.35), layout);
+  const pages = preparePages(await loadCanvas(blob, MAX_EDGE), layout);
   const results: RecognizedPage[] = [];
   let previous = hints.previous ?? null;
   for (const page of pages) {
-    const result = await recognizeOne(page, language, { ...hints, previous });
+    const result = await recognizeOne(page, language, { ...hints, previous }, force);
     previous = result.number?.sortKey ?? previous;
     results.push(result);
   }

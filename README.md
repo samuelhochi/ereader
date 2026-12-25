@@ -4,7 +4,7 @@ Web-App, die gedruckte Buchseiten fotografiert, den Text erkennt und als E-Book 
 
 ## Funktionen
 
-- **Erfassen:** Kamera oder vorhandene Fotos, Einzel- und Doppelseiten, Deutsch und Englisch. Abbildungen werden ausgeschnitten, Silbentrennungen aufgelöst, Seiten nach ihrer Seitenzahl eingeordnet.
+- **Erfassen:** iPhone-Kamera, Serienaufnahme oder vorhandene Fotos, sofortige Prüfung der Schärfe, Einzel- und Doppelseiten, Deutsch und Englisch. Abbildungen werden ausgeschnitten, Silbentrennungen aufgelöst, Seitentitel und Fussnoten vom Text getrennt, Seiten nach ihrer Seitenzahl eingeordnet.
 - **Lesen:** zehn Schriften, Schriftgrösse, Helligkeit, drei Seitenfarben, Umblättern oder Scrollen, Buchzeichen, Markierungen mit Notizen, Suche, Vorlesen.
 - **Bibliothek:** Titelbilder, gelesene Seiten, Sammlungen, Filter, Mehrfachauswahl, Archiv, Papierkorb.
 - **Daten:** Profile mit Rollen, Änderungsverlauf, Sicherung, Abgleich zwischen Geräten mit Konfliktauswahl, Export als ZIP, PDF, Excel, CSV und JSON.
@@ -29,6 +29,7 @@ Voraussetzung ist Node.js 26.
 | `npm test` | Tests der Logik |
 | `npm run build` | App nach `dist` bauen |
 | `npm run test:e2e` | Gebaute App in Microsoft Edge im iPhone-Format prüfen, Bilder in `e2e/output` |
+| `npm run test:ocr` | Texterkennung an zehn künstlich verschlechterten Buchfotos messen |
 
 Der Aufbau steht in [docs/ARCHITEKTUR.md](docs/ARCHITEKTUR.md), Änderungen im [CHANGELOG](CHANGELOG.md).
 
@@ -41,4 +42,5 @@ Bei jedem Push auf `main` prüft, baut und veröffentlicht GitHub Actions die Ap
 - Eine Web-App kann die Bildschirmhelligkeit des iPhones nicht ändern. Der Regler dunkelt die Seite ab.
 - Die Texterkennung läuft nur, solange die App geöffnet ist. Wartende Fotos bleiben gespeichert.
 - Profile trennen Daten, sind aber kein Passwortschutz. Sicherungsdateien sind nicht verschlüsselt.
-- Mehrspaltiger Satz, Tabellen, Fussnoten und Handschrift werden nicht gesondert behandelt und brauchen oft Korrekturen.
+- Die Testfotos sind künstlich erzeugt. Mit echten Büchern kann die Erkennung schlechter ausfallen.
+- Mehrspaltiger Satz, Tabellen und Handschrift werden nicht gesondert behandelt und brauchen oft Korrekturen.

@@ -1,4 +1,5 @@
 import { continuesAcrossPages } from '../capture/reflow';
+import { sameTitle } from '../capture/structure';
 import type { FontId, Page } from '../domain/types';
 
 export const FONTS: Record<FontId, { name: string; stack: string }> = {
@@ -25,7 +26,7 @@ export interface Segment {
 }
 
 export type FlowItem =
-  | { kind: 'heading' | 'paragraph'; key: string; segments: Segment[] }
+  | { kind: 'heading' | 'paragraph' | 'footnote'; key: string; segments: Segment[] }
   | { kind: 'image'; key: string; pageId: string; assetId: string; alt: string; startsPage: boolean };
 
 const consecutive = (a: Page, b: Page) =>
@@ -44,7 +45,8 @@ export function buildFlow(pages: Page[]): FlowItem[] {
         return;
       }
       const previousPage = pages[pageIndex - 1];
-      const last = items[items.length - 1];
+      // Fussnoten stehen zwischen den Teilen eines Absatzes, der über die Seite hinausläuft.
+      const last = items.findLast((item) => item.kind !== 'footnote');
       const tail = last && last.kind === 'paragraph' ? last.segments[last.segments.length - 1] : undefined;
       if (startsPage && block.kind === 'paragraph' && tail && previousPage && consecutive(previousPage, page)
         && last?.kind === 'paragraph' && continuesAcrossPages(tail.text, block.text)) {
@@ -71,7 +73,7 @@ export function buildChunks(pages: Page[], preferred = 6, maximum = 16): Page[][
     const previous = current[current.length - 1];
     if (previous) {
       const first = page.blocks[0];
-      const last = previous.blocks[previous.blocks.length - 1];
+      const last = previous.blocks.findLast((b) => b.kind !== 'footnote');
       const heading = first?.kind === 'heading';
       const flows = first?.kind === 'paragraph' && last?.kind === 'paragraph' && consecutive(previous, page)
         && continuesAcrossPages(last.text, first.text);
@@ -87,8 +89,20 @@ export function buildChunks(pages: Page[], preferred = 6, maximum = 16): Page[][
 }
 
 export interface TocEntry { pageId: string; title: string; label: string | null }
-export const buildToc = (pages: Page[]): TocEntry[] => pages.flatMap((p) =>
-  p.blocks.filter((b) => b.kind === 'heading').map((b) => ({ pageId: p.id, title: b.kind === 'heading' ? b.text : '', label: p.label })));
+/** Überschriften und, wo sie fehlen, das erste Auftreten jedes Seitentitels. */
+export function buildToc(pages: Page[], bookTitle = ''): TocEntry[] {
+  const known = [bookTitle, ...pages.flatMap((p) => p.blocks.flatMap((b) => (b.kind === 'heading' ? [b.text] : [])))];
+  return pages.flatMap((p) => {
+    const entries: TocEntry[] = [];
+    const header = p.header?.trim();
+    if (header && !known.some((k) => sameTitle(k, header))) {
+      known.push(header);
+      entries.push({ pageId: p.id, title: header, label: p.label });
+    }
+    for (const b of p.blocks) if (b.kind === 'heading') entries.push({ pageId: p.id, title: b.text, label: p.label });
+    return entries;
+  });
+}
 
 export interface Mark { start: number; end: number; id: string }
 /** Zerlegt einen Text in markierte und unmarkierte Abschnitte. Bei Überlappung gilt die neuere. */

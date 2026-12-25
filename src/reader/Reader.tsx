@@ -510,6 +510,7 @@ function FlowView({ items, highlights }: { items: FlowItem[]; highlights: Highli
       );
     }
     const content = item.segments.map((s) => <SegmentView key={`${s.pageId}:${s.blockIndex}`} segment={s} highlights={byBlock.get(`${s.pageId}:${s.blockIndex}`)} />);
+    if (item.kind === 'footnote') return <p key={item.key} className="footnote">{content}</p>;
     return item.kind === 'heading' ? <h2 key={item.key}>{content}</h2> : <p key={item.key} className={i === 0 ? 'first' : undefined}>{content}</p>;
   });
 }

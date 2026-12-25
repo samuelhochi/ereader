@@ -117,7 +117,7 @@ function readLine(raw: string, separated: boolean): { label: string; certainty: 
   const leading = text.match(/^(\d{1,4})\s+(?=\D)/);
   if (leading) return { label: String(Number(leading[1])), certainty: 0.75 };
   const trailing = text.match(/^(.*\D)\s+(\d{1,4})$/);
-  if (trailing && !SECTION_WORD.test(trailing[1]!.trim())) {
+  if (trailing && !/\.\s*$/.test(raw) && (/\s{2}\d+$/.test(text) || !SECTION_WORD.test(trailing[1]!.trim()))) {
     return { label: String(Number(trailing[2])), certainty: 0.75 };
   }
   return null;

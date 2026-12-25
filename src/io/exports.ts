@@ -242,10 +242,10 @@ export async function exportBookPdf(bookId: string): Promise<void> {
   pdf.addPage();
   y = top;
 
-  const items: Array<{ kind: 'heading' | 'paragraph'; text: string } | { kind: 'image'; assetId: string }> = [];
+  const items: Array<{ kind: 'heading' | 'paragraph' | 'footnote'; text: string } | { kind: 'image'; assetId: string }> = [];
   for (const page of pages) {
     page.blocks.forEach((b, i) => {
-      const last = items[items.length - 1];
+      const last = items.findLast((item) => item.kind !== 'footnote');
       if (i === 0 && b.kind === 'paragraph' && last?.kind === 'paragraph' && continuesAcrossPages(last.text, b.text)) last.text = joinLines(last.text, b.text);
       else items.push({ ...b });
     });
@@ -264,12 +264,12 @@ export async function exportBookPdf(bookId: string): Promise<void> {
       continue;
     }
     const heading = item.kind === 'heading';
-    pdf.setFont('times', heading ? 'bold' : 'normal').setFontSize(heading ? 16 : 12);
+    pdf.setFont('times', heading ? 'bold' : 'normal').setFontSize(heading ? 16 : item.kind === 'footnote' ? 9 : 12);
     if (heading) y += 6;
     for (const line of pdf.splitTextToSize(pdfText(item.text), right - left) as string[]) {
       if (y > bottom) { pdf.addPage(); y = top; }
       pdf.text(line, left, y);
-      y += heading ? 7.5 : 6;
+      y += heading ? 7.5 : item.kind === 'footnote' ? 4.5 : 6;
     }
     y += heading ? 3 : 2;
   }

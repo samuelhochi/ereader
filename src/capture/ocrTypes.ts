@@ -7,6 +7,8 @@ export interface OcrLine {
   y1: number;
   /** 0 bis 100. */
   confidence: number;
+  /** Schriftgrösse der Zeile. Anders als die Höhe unabhängig von Ober- und Unterlängen. */
+  size?: number;
 }
 
 export function median(values: number[]): number {

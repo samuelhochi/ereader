@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
+import { renderHard } from './hard-pages.mjs';
 import { renderSamples, TEXTS } from './sample-pages.mjs';
 
 const out = 'e2e/output';
@@ -23,12 +24,13 @@ const accuracy = (expected, actual) => {
 };
 
 try {
-  await renderSamples(browser, `${out}/samples`);
+  await Promise.all([renderSamples(browser, `${out}/samples`), renderHard(browser, `${out}/hard`)]);
   const context = await browser.newContext({ viewport: { width: 402, height: 874 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'de-CH' });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const problems = [];
-  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  // Tesseract meldet leere Bildausschnitte als «Error in box…/pix…». Das ist kein Fehler der App.
+  page.on('console', (m) => m.type() === 'error' && !/^Error in (box|pix)\w+: /.test(m.text()) && problems.push(m.text()));
   page.on('pageerror', (e) => problems.push(String(e)));
   const external = [];
   page.on('request', (r) => { if (!/^(blob:|data:)/.test(r.url()) && !r.url().startsWith(new URL(url).origin)) external.push(r.url()); });
@@ -230,17 +232,46 @@ try {
   await desk.screenshot({ path: `${out}/32-desktop-lesen.png` });
   await second.close();
 
-  /* Kamera, im Test mit künstlichem Bild ohne Text */
+  /* Kamera-App: unscharfes Foto zurückweisen, scharfes übernehmen */
   await page.goto(`${url}#/capture/${book.id}`);
   const shutter = page.getByRole('button', { name: 'Seite fotografieren' });
+  const snap = async (button, file) => { const [c] = await Promise.all([page.waitForEvent('filechooser'), button.click()]); await c.setFiles(file); return c; };
+  await shot('24-kamera-app');
+  const first = await snap(shutter, `${out}/hard/zu-unscharf.jpg`);
+  check('Aufnahme öffnet die iPhone-Kamera', (await first.element().getAttribute('capture')) === 'environment');
+  await page.getByText('zu unscharf zum Lesen').waitFor({ timeout: 20_000 });
+  check('Unscharfes Foto sofort zurückgewiesen', (await db('captures')).length === 0);
+  await shot('24-unscharf');
+  await snap(page.getByRole('button', { name: 'Nochmals fotografieren' }), `${out}/hard/fussnoten.jpg`);
+  await page.getByText('1 Foto aufgenommen').waitFor({ timeout: 20_000 });
+  await waitForOcr(8);
+  const noted = (await db('pages')).find((p) => p.label === '47');
+  check('Seitentitel und Fussnoten getrennt', noted?.header === 'Erster Teil' && noted.blocks.filter((b) => b.kind === 'footnote').length === 2 && noted.blocks[0].kind === 'paragraph', JSON.stringify(noted?.blocks.map((b) => b.kind)));
+  await page.goto(`${url}#/page/${noted.id}`);
+  await page.getByLabel(/^Seitentitel/).waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${out}/26-seite-korrigieren.png`, fullPage: true });
+  await page.goto(`${url}#/read/${book.id}/${noted.id}`);
+  await page.locator('.flow p.footnote').first().waitFor();
+  await page.waitForTimeout(400);
+  await page.locator('.flow p.footnote').first().scrollIntoViewIfNeeded();
+  await shot('27-fussnoten');
+
+  /* Serienaufnahme, im Test mit künstlichem Bild ohne Text */
+  await page.goto(`${url}#/capture/${book.id}`);
+  await page.getByRole('button', { name: 'Serie', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('video')?.videoWidth > 0);
   await shutter.click();
-  await page.waitForTimeout(300);
+  await page.getByText('1 Foto aufgenommen').waitFor({ timeout: 20_000 });
   await shot('25-kamera');
   await page.getByRole('button', { name: 'Fertig' }).click();
-  await waitForOcr(8);
+  await page.getByText('kein Text gefunden').waitFor({ timeout: 40_000 });
+  check('Foto ohne Text wird nicht ungefragt als Bild abgelegt', (await db('pages')).length === 8);
+  await shot('28-kein-text');
+  await page.getByRole('button', { name: 'Trotzdem übernehmen' }).click();
+  await waitForOcr(9);
   const shotPage = (await db('pages')).find((p) => p.label === null);
-  check('Kamera: Bildseite ohne Text und Zahl kommt zur Prüfung', shotPage?.blocks[0]?.kind === 'image' && !shotPage.reviewed);
+  check('Bildseite auf Wunsch übernommen', shotPage?.blocks[0]?.kind === 'image' && !shotPage.reviewed);
 
   /* Offline */
   await page.goto(`${url}#/library`);
@@ -253,7 +284,7 @@ try {
   check('App startet offline', true);
   await page.goto(`${url}#/capture/${book.id}`);
   await upload('de-14');
-  check('Texterkennung offline', true, `${await waitForOcr(9)} s`);
+  check('Texterkennung offline', true, `${await waitForOcr(10)} s`);
   await page.goto(`${url}#/book/${book.id}`);
   await page.getByText('Doppelt erfasste Seiten').waitFor();
   await page.getByRole('button', { name: 'Behalten' }).first().click();
@@ -265,7 +296,9 @@ try {
 } catch (error) {
   failures++;
   console.log('ABBRUCH', String(error).slice(0, 900));
-  for (const c of browser.contexts()) for (const p of c.pages()) await p.screenshot({ path: `${out}/abbruch.png` }).catch(() => {});
+  const [p] = browser.contexts()[0]?.pages() ?? [];
+  console.log(await p?.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => ''));
+  await p?.screenshot({ path: `${out}/abbruch.png` }).catch(() => {});
 } finally {
   await browser.close();
   server?.kill();

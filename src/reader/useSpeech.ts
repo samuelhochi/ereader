@@ -21,7 +21,7 @@ export function useSpeech(pages: Page[], language: BookLanguage, onPage: (id: st
     const voices = speechSynthesis.getVoices();
     const voice = voices.find((v) => v.lang.replace('_', '-') === lang) ?? voices.find((v) => v.lang.startsWith(language));
     const queue = pages.slice(Math.max(0, pages.findIndex((p) => p.id === pageId)))
-      .flatMap((p) => p.blocks.flatMap((b) => (b.kind === 'image' ? [] : [{ pageId: p.id, text: b.text }])));
+      .flatMap((p) => p.blocks.flatMap((b) => (b.kind === 'image' || b.kind === 'footnote' ? [] : [{ pageId: p.id, text: b.text }])));
     let current = pageId;
     setSpeaking(true);
     const next = () => {
